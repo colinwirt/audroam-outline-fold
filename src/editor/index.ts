@@ -21,6 +21,7 @@ import type { RegionId } from '../hostApi.js';
 import { secureZoneChrome } from '../sealUi.js';
 import type { FocusLink } from '../focusLink.js';
 import { parseScopedId } from '../scopedId.js';
+import { hasIdTag } from '../ids.js';
 
 export interface OutlineEditorOptions {
   sessions: SealSessions;
@@ -72,7 +73,7 @@ export function zoneShowRoot(body: string, anchorId: string): string {
   body = body.replace(/^(?:[ \t]*\n)+/, '');
   const nl = body.indexOf('\n');
   const first = nl < 0 ? body : body.slice(0, nl);
-  const tag = new RegExp(`\\s*<id:${anchorId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`);
+  const tag = new RegExp(`\\s*<(?:id|a):${anchorId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`);
   return first.replace(tag, '') + (nl < 0 ? '' : body.slice(nl));
 }
 /** The parsed zone keeps the anchor's written id on its root row when the line has none. */
@@ -486,7 +487,7 @@ const zoneCaret = EditorView.theme({
   '.cm-content': { caretColor: 'var(--of-caret, #9ecbff)' },
   '.cm-cursor, .cm-dropCursor': { borderLeftColor: 'var(--of-caret, #9ecbff)', borderLeftWidth: '2px' },
 });
-const ID_RE = /<id:([^>\s]+)>/;
+const ID_RE = /<(?:id|a):([^>\s]+)>/;
 /** Re-scan zones (session state or wrap width changed). */
 export const refreshZones = StateEffect.define<null>();
 const refresh = refreshZones;
@@ -693,7 +694,7 @@ class SecureZone extends WidgetType {
       let line = null;
       for (let i = 1; i <= doc.lines; i++) {
         const ln = doc.line(i);
-        if (ln.text.includes(`<id:${anchorId}>`)) { line = ln; break; }
+        if (hasIdTag(ln.text, anchorId)) { line = ln; break; }
       }
       if (!line) return;
       const unit = detectIndentUnit(doc.toString());
@@ -912,10 +913,10 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
   });
   const marks = EditorView.decorations.of((view) => {
     const b = new RangeSetBuilder<Decoration>();
-    const re = /<(id|r|t):[^>]+>/g;
+    const re = /<(id|a|r|t):[^>]+>/g;
     for (const { from, to } of view.visibleRanges) {
       const text = view.state.doc.sliceString(from, to);
-      for (let m; (m = re.exec(text)); ) b.add(from + m.index, from + m.index + m[0].length, Decoration.mark({ class: `of-cm-${m[1]}` }));
+      for (let m; (m = re.exec(text)); ) b.add(from + m.index, from + m.index + m[0].length, Decoration.mark({ class: `of-cm-${m[1] === 'a' ? 'id' : m[1]}` }));
     }
     return b.finish();
   });
@@ -985,11 +986,10 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
     const known = sessions.list().find((s) => s.region === region);
     if (!known) return false;
     const doc = z.state.doc;
-    const needle = `<id:${local}>`;
     let pos: number | null = null;
     for (let i = 1; i <= doc.lines; i++) {
       const line = doc.line(i);
-      if (line.text.includes(needle)) { pos = line.from; break; }
+      if (hasIdTag(line.text, local)) { pos = line.from; break; }
     }
     if (pos == null) {
       const ordinal = zoneLineForLocal(known.doc, local);
@@ -1061,7 +1061,7 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
       }
       for (let i = 1; i <= doc.lines; i++) {
         const line = doc.line(i);
-        if (line.text.includes(`<id:${local}>`)) {
+        if (hasIdTag(line.text, local)) {
           if (onLine(line)) return;
           view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
           return;

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+`<a:x>` is an authored anchor id, the same as `<id:x>` (the packfold spelling).
+
+- Parse reads `<a:x>` with the same id characters, spacing and leading/trailing positions as `<id:x>`, into the same `writtenId`. The tag never shows in the caption.
+- `OutlineNode.writtenIdTag` is `'a'` when the line used `<a:>`; absent means `<id:>`. Serialize writes the id back in the tag it was typed with, so both forms round-trip byte for byte and neither is converted. A minted id is still written `<id:>`.
+- `<r:x>` jumps, `#id:x` hops, focus, duplicate-id checks (`<a:x>` and `<id:x>` in one note are duplicates), task ticks, `cleanIds`, text merge, sealed anchors and editor tag styling all accept `<a:>`.
+- On a line with both tags, the trailing one wins (value and form), as with two `<id:>` tags.
+- The sealed-orphan save message now says restore `<a:x>`.
+
 ## 0.7.13 — 2026-11-28
 
 Fold is `node.collapsed`, set from that line's `(+)`. A list of folded ids is not part of the document.

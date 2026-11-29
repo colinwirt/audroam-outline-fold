@@ -81,6 +81,7 @@ export function assignPersistentId(
     if (pos && !used.has(String(pos))) id = String(pos);
   }
   node.writtenId = writtenId(id ?? nextAutoId(used, prefix));
+  delete node.writtenIdTag; // a minted id is written `<id:>`
   return node.writtenId;
 }
 

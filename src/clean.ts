@@ -2,8 +2,8 @@ import { parse } from './parse.js';
 import { peelTrailingSections } from './payloads.js';
 import type { OutlineNode } from './types.js';
 
-/** `<id:N>`, also spaced (`<id : N>`, `< id:N >`), like parse. */
-const ID_TAG = /[ \t]*<\s*id\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/g;
+/** `<id:N>` or `<a:N>`, also spaced (`<id : N>`, `< a:N >`), like parse. */
+const ID_TAG = /[ \t]*<\s*(?:id|a)\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/g;
 /** `#id:x` hops and `<r:x>` jumps (also spaced), with the `<id:>` characters. */
 const HOP_REF = /#id:([A-Za-z0-9][A-Za-z0-9_-]*)|<\s*r\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/gi;
 /**
@@ -11,7 +11,7 @@ const HOP_REF = /#id:([A-Za-z0-9][A-Za-z0-9_-]*)|<\s*r\s*:\s*([A-Za-z0-9][A-Za-z
  * parse: whitespace around the colon and just inside the brackets (`< kind : doc >`).
  */
 const STRAY_TAG =
-  /[ \t]*<(?:\s*(?:id|t|r|action|thread|kind|enc|db)\s*:[^>\n]*|private|encrypted)>/gi;
+  /[ \t]*<(?:\s*(?:id|a|t|r|action|thread|kind|enc|db)\s*:[^>\n]*|private|encrypted)>/gi;
 
 /** Inline code (`…`) is literal, as in parse: no tag or `#id:` inside it is touched. */
 const CODE_SPAN = /`[^`\n]+`/g;

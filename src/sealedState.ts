@@ -97,7 +97,7 @@ export function sealedSaveProblems(doc: OutlineFoldDoc): string[] {
     walk(doc.nodes, (n) => {
       if (n.writtenId === id && isSealedBranchPayload(n.sealed)) back = true;
     });
-    if (!back) errs.push(`${id}: sealed payload has no line (id removed or broken); restore <id:${id}> or discard it explicitly`);
+    if (!back) errs.push(`${id}: sealed payload has no line (id removed or broken); restore <a:${id}> or discard it explicitly`);
   }
   return errs;
 }

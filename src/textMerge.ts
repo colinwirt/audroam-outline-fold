@@ -22,16 +22,16 @@ import type { OutlineNode } from './types.js';
 
 const key = (line: string): string => line.replace(/\s+/g, ' ').trim();
 /** 0.4.17: a sealed line is its tag; its caption is not content (dropped by the serialiser). */
-const SEAL_TAG = /<enc:[^>]*>\s*<id:[^>]+>/;
+const SEAL_TAG = /<enc:[^>]*>\s*<(?:id|a):[^>]+>/;
 const sealKey = (line: string): string => {
   const m = SEAL_TAG.exec(line);
   return m ? `${line.match(/^\s*/)![0].length}|${key(m[0])}` : key(line);
 };
 /** Caption after one leading bullet. The serialiser always writes `- `. */
 const bulletBody = (line: string): string => key(line).replace(/^[-*+]\s+/, '');
-const ID_TAIL = /(?:\s+<id:[^>\s]+>)+\s*$/;
+const ID_TAIL = /(?:\s+<(?:id|a):[^>\s]+>)+\s*$/;
 /** Mid-caption or glued `<id:N>` (e.g. `MITRE<id:5> https://…`) — serialiser moves it trailing. */
-const ID_ANY = /\s*<id:[A-Za-z0-9][A-Za-z0-9_-]*>\s*/g;
+const ID_ANY = /\s*<(?:id|a):[A-Za-z0-9][A-Za-z0-9_-]*>\s*/g;
 /**
  * A plain line and the serialiser's bulleted form are one node (`done` and `- done`).
  * An `<id:>` only the source still has (a session id the serialiser omits) does not

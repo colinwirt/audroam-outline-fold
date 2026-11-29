@@ -885,13 +885,16 @@ export async function deriveShareKeyBits(kid: string, salt: Uint8Array<ArrayBuff
  */
 export function stripAnchorId<T extends { id?: string; writtenId?: string | null; children?: T[] }>(caption: string, nodes: T[], anchorId: string): { caption: string; nodes: T[] } {
   const esc = anchorId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const tag = new RegExp(`\\s*<\\s*id\\s*:\\s*${esc}\\s*>`, 'gi');
+  const tag = new RegExp(`\\s*<\\s*(?:id|a)\\s*:\\s*${esc}\\s*>`, 'gi');
   const walk = (list: T[]): T[] =>
     list.map((c) => {
       const { id, ...rest } = c as T & { id?: string };
       const out = (id === anchorId ? rest : { ...rest, id }) as T;
       if (id === undefined) delete (out as { id?: string }).id;
-      if (out.writtenId === anchorId) out.writtenId = null;
+      if (out.writtenId === anchorId) {
+        out.writtenId = null;
+        delete (out as { writtenIdTag?: string }).writtenIdTag;
+      }
       if (c.children) out.children = walk(c.children);
       return out;
     });

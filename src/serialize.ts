@@ -110,7 +110,7 @@ function linkTags(node: OutlineNode, inline: { notes: Set<string>; jumps: Set<st
 
 /**
  * Caption-first trailing tags (v0.2 lean):
- * `[ ]? title <action:…>? <thread:…>? (<t:N>|<r:x>)* <kind:…>? <flag>* <id:…>? (+)?`
+ * `[ ]? title <action:…>? <thread:…>? (<t:N>|<r:x>)* <kind:…>? <flag>* (<id:…>|<a:…>)? (+)?`
  * Sealed material lives in the trailing `--- payloads ---` block, not on the line.
  */
 function formatTrailingSpans(
@@ -145,7 +145,8 @@ function formatTrailingSpans(
   }
   if (node.cloud) parts.push(node.cloud === 'default' ? '<cloud>' : `<cloud:${node.cloud}>`);
   if (node.img) parts.push(`<img:${node.img}>`);
-  if (node.writtenId) parts.push(spelledTag(kept?.id, `<id:${node.writtenId}>`));
+  // The id goes back in the tag it was written with (`writtenIdTag`); a minted id is `<id:>`.
+  if (node.writtenId) parts.push(spelledTag(kept?.id, `<${node.writtenIdTag === 'a' ? 'a' : 'id'}:${node.writtenId}>`));
   return parts.length ? ' ' + parts.join(' ') : '';
 }
 
