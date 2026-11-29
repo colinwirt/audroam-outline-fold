@@ -4,8 +4,6 @@
  * Store ids + numbers only — never sealed body.
  */
 
-import { isMemoryOnlyRegion } from './regionFold.js';
-
 export interface MapCameraState {
   x: number;
   y: number;
@@ -23,13 +21,9 @@ export interface MapNodeNudge {
   bodyExpanded?: boolean;
 }
 
+/** Personal resume record v1. Fold is not stored: it lives in the text (`node.collapsed`). */
 export interface MapResumeState {
   version: 1;
-  /**
-   * Region fold state keyed by scoped id (`regionId:nodeId`, `regionId` for the root), §R1 c.
-   * Record regions only: sealed (memory-only) entries are dropped on save.
-   */
-  regionFold?: Record<string, boolean>;
   camera?: MapCameraState;
   nudges?: Record<string, MapNodeNudge>;
   focusId?: string;
@@ -147,7 +141,6 @@ export function loadMapResume(key: string): MapResumeState | null {
 export function saveMapResume(key: string, state: MapResumeState): void {
   const payload: MapResumeState = {
     version: 1,
-    regionFold: state.regionFold ? persistableRegionFold(state.regionFold) : undefined,
     camera: state.camera
       ? { x: state.camera.x, y: state.camera.y, k: state.camera.k }
       : undefined,
@@ -157,16 +150,6 @@ export function saveMapResume(key: string, state: MapResumeState): void {
     savedAt: Date.now(),
   };
   lsSet(key, JSON.stringify(payload));
-}
-
-/** Record-region entries only; never sealed fold state. */
-function persistableRegionFold(e: Record<string, boolean>): Record<string, boolean> {
-  const out: Record<string, boolean> = {};
-  for (const [k, v] of Object.entries(e)) {
-    const region = k.match(/^((?:[sn]:[^:/]+)(?:\/[sn]:[^:/]+)*)/)?.[1] ?? '';
-    if (region && !isMemoryOnlyRegion(region) && typeof v === 'boolean') out[k] = v;
-  }
-  return out;
 }
 
 export function clearMapResume(key: string): void {
@@ -247,7 +230,7 @@ export function overlayResumeOnLayout<T extends ResumeLayoutLike>(
   return { ...layout, nodes };
 }
 
-/** Soft-reset stale resume: drop fold + nudges; optionally keep camera. */
+/** Soft-reset stale resume: drop nudges; optionally keep camera. */
 export function softResetResume(
   resume: MapResumeState,
   opts: { keepCamera?: boolean } = {},
