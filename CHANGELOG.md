@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.14 — 2026-11-30
+
 `<a:x>` is an authored anchor id, the same as `<id:x>` (the packfold spelling).
 
 - Parse reads `<a:x>` with the same id characters, spacing and leading/trailing positions as `<id:x>`, into the same `writtenId`. The tag never shows in the caption.
