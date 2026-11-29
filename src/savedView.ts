@@ -359,7 +359,7 @@ export function saveSavedView(
   return next;
 }
 
-/** Forget my views (this note): drop both slots, keep folds (V11). */
+/** Forget my views (this note): drop both slots. Folds live in the text and are untouched (V11). */
 export function forgetSavedViews(key: string, storage: Storage | null = store()): void {
   const prev = loadSavedViews(key, storage);
   if (!prev) return;

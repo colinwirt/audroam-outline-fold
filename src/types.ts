@@ -71,8 +71,14 @@ export interface SealedDiscardedSlot {
 }
 
 export interface OutlineNode {
-  /** `<id:…>` on the line, or null when the line has none. */
+  /** `<id:…>` or `<a:…>` on the line, or null when the line has none. */
   writtenId: WrittenId | null;
+  /**
+   * Which tag wrote `writtenId`: `'a'` when the line has `<a:x>`. Absent means `<id:x>`,
+   * which is also what software writes for an id it mints. Serialize writes the same tag
+   * back, so neither form is converted. Only meaningful while `writtenId` is set.
+   */
+  writtenIdTag?: 'a';
   /** Runtime identity. Parse assigns it. Serialize never writes it. */
   sessionKey: SessionKey;
   /**

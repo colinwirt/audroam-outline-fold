@@ -1,5 +1,5 @@
 import { findSealedOrphans, syncSealedLabels, isEncRef, KID_RE } from './sealedState.js';
-import { sessionKey, writtenId } from './ids.js';
+import { ID_TAG_NAMES, sessionKey, writtenId } from './ids.js';
 import { recordParsedLine, recordParsedLines } from './sessionIndex.js';
 
 /** `<enc:KEYID>` (of-seal-v2): the line names a key id only. */
@@ -58,7 +58,8 @@ const ID_VALUE = '[A-Za-z0-9][A-Za-z0-9_-]*';
 /** Free value (enc / action / thread): inner spaces allowed, edge spaces trimmed. */
 const FREE_VALUE = '[^>]*?[^\\s>]';
 
-const ID_RE = tagRe('id', ID_VALUE, '');
+/** `<id:x>` or `<a:x>`, the same id: group 1 is the tag name, group 2 the id. */
+const ID_RE = tagRe(`(${ID_TAG_NAMES})`, ID_VALUE, '');
 const ID_PREFIXED = ID_RE.span;
 const KIND_SPAN = new RegExp(
   `^<(?:\\s*kind\\s*:\\s*(${KIND_TAG_WORDS})\\s*|(${KIND_WORDS}))>\\s*`,
@@ -259,6 +260,7 @@ function parseTitleAndMeta(
   expandedMarker?: string,
 ): {
   id?: string;
+  idTag?: 'id' | 'a';
   title: string;
   kind?: NodeKind;
   flags?: NodeFlag[];
@@ -283,6 +285,8 @@ function parseTitleAndMeta(
   const masked = maskCodeSpans(content.trim());
   let rest = masked.text;
   let id: string | undefined;
+  // The tag that wrote `id` (`<id:>` or `<a:>`), from the same match, so it follows the winner.
+  let idTag: 'id' | 'a' | undefined;
   let kind: NodeKind | undefined;
   const flags: NodeFlag[] = [];
   let dbRef: string | undefined;
@@ -408,7 +412,8 @@ function parseTitleAndMeta(
 
     m = rest.match(ID_PREFIXED);
     if (m) {
-      id = m[1];
+      idTag = m[1] as 'id' | 'a';
+      id = m[2];
       spell('id', m[0]);
       rest = rest.slice(m[0].length);
       progressed = true;
@@ -574,7 +579,8 @@ function parseTitleAndMeta(
 
     m = rest.match(ID_TRAILING);
     if (m) {
-      id = m[1]; // trailing overrides leading
+      idTag = m[1] as 'id' | 'a';
+      id = m[2]; // trailing overrides leading
       spell('id', m[0]);
       rest = rest.slice(0, rest.length - m[0].length).trimEnd();
       progressed = true;
@@ -632,6 +638,7 @@ function parseTitleAndMeta(
 
   return {
     id,
+    idTag,
     title: rest,
     kind,
     flags: flags.length ? flags : undefined,
@@ -651,7 +658,7 @@ function parseTitleAndMeta(
     noteLinks: noteLinks.length ? noteLinks : undefined,
     noteLinkTags: Object.keys(noteLinkTags).length ? noteLinkTags : undefined,
     links: links.length ? links : undefined,
-    tagSpellings: keptSpellings(spelling, { id, kind, action, thread, db: dbRef, color: color && colorFill ? `${color}:fill` : color, font }),
+    tagSpellings: keptSpellings(spelling, { id, kind, action, thread, db: dbRef, color: color && colorFill ? `${color}:fill` : color, font }, idTag),
   };
 }
 
@@ -668,13 +675,14 @@ function collectJumpTargets(nodes: OutlineNode[], out = new Set<string>()): Set<
 function keptSpellings(
   spelling: TagSpellings,
   values: Partial<Record<keyof TagSpellings, string | undefined>>,
+  idTag: 'id' | 'a' = 'id',
 ): TagSpellings | undefined {
   const out: TagSpellings = {};
   for (const key of Object.keys(spelling) as (keyof TagSpellings)[]) {
     const value = values[key];
     const token = spelling[key];
     if (!value || !token) continue;
-    const plain = `<${key}:${value}>`;
+    const plain = key === 'id' ? `<${idTag}:${value}>` : `<${key}:${value}>`;
     // `<colour:x>` is the same tag as `<color:x>` (0.5.19).
     const canon = key === 'color'
       ? canonTag(token).replace(/^<colour:/, '<color:')
@@ -756,6 +764,7 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
       sessionKey: sessionKey(0),
       collapsed: false,
     };
+    if (meta.id && meta.idTag === 'a') node.writtenIdTag = 'a';
     recordParsedLine(node, lineNo);
     if (meta.kind) node.kind = meta.kind;
     if (meta.flags) node.flags = meta.flags;

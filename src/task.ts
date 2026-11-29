@@ -166,19 +166,19 @@ function skipFrontmatter(text: string): number {
 }
 
 /**
- * 0.4.15: cycle the `[ ]` / `[-]` / `[x]` marker on the outline line tagged `<id:id>`, as a text
+ * 0.4.15: cycle the `[ ]` / `[-]` / `[x]` marker on the outline line tagged `<id:id>` (or `<a:id>`), as a text
  * edit. Only the marker changes: no re-serialise, so a toggle can never trip the sealed-save
  * guard on unrelated lines. `[]` is open. Null when the line or marker is not found.
  */
 export function toggleTaskLine(text: string, id: string): { text: string; from: TaskState; to: TaskState } | null {
-  const tag = `<id:${id}>`;
+  const tag = `<(?:id|a):${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`;
   let at = 0;
   while (at <= text.length) {
     const nl = text.indexOf('\n', at);
     const end = nl < 0 ? text.length : nl;
     const line = text.slice(at, end);
     if (/^--- /.test(line)) return null; // payloads / keyring / layout blocks
-    if (new RegExp(`(^|\\s)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(line)) {
+    if (new RegExp(`(^|\\s)${tag}(\\s|$)`).test(line)) {
       const edited = editTaskMarker(line);
       if (!edited) return null;
       return { text: text.slice(0, at) + edited.line + text.slice(end), from: edited.from, to: edited.to };
@@ -260,20 +260,20 @@ function applyMarkOnNodeLine(
   return { text: text.slice(0, at) + next + text.slice(end), from: edited.from, to: edited.to };
 }
 
-/** Set or remove the `[ ]` marker on the outline line tagged `<id:id>`. */
+/** Set or remove the `[ ]` marker on the outline line tagged `<id:id>` (or `<a:id>`). */
 export function setTaskLine(
   text: string,
   id: string,
   to: TaskState | null,
 ): { text: string; from: TaskState | null; to: TaskState | null } | null {
-  const tag = `<id:${id}>`;
+  const tag = `<(?:id|a):${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}>`;
   let at = 0;
   while (at <= text.length) {
     const nl = text.indexOf('\n', at);
     const end = nl < 0 ? text.length : nl;
     const line = text.slice(at, end);
     if (/^--- /.test(line)) return null;
-    if (new RegExp(`(^|\\s)${tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(\\s|$)`).test(line)) {
+    if (new RegExp(`(^|\\s)${tag}(\\s|$)`).test(line)) {
       return applyMarkOnNodeLine(text, at, end, line, to);
     }
     if (nl < 0) break;
