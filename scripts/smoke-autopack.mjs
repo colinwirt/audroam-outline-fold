@@ -69,30 +69,24 @@ assert(rootPos, 'root positioned');
 assert(rootPos.x - 140 >= 0, `root left may clip: x=${rootPos.x}`);
 
 // M9: parent e8 centres on midpoint of its visible child stack
-function childIds(d, id) {
-  const walk = (nodes) => {
-    for (const n of nodes) {
-      if (n.id === id) return (n.children || []).filter((c) => c.id).map((c) => c.id);
-      const hit = walk(n.children || []);
-      if (hit) return hit;
-    }
-    return null;
-  };
-  return walk(d.nodes) || [];
-}
-const e8Kids = childIds(doc, 'e8');
-assert(e8Kids.length >= 8, 'e8 should have many kids');
-// Variable-height scrapbook pills: midpoint of stack block (first top → last bot).
-function findNode(nodes, id) {
+function findNodeById(nodes, id) {
   for (const n of nodes) {
-    if (n.id === id) return n;
-    const hit = findNode(n.children || [], id);
+    if (n.writtenId === id || n.sessionKey === id) return n;
+    const hit = findNodeById(n.children || [], id);
     if (hit) return hit;
   }
   return null;
 }
+
+function childIds(d, id) {
+  const n = findNodeById(d.nodes, id);
+  return (n?.children || []).filter((c) => c.writtenId).map((c) => c.writtenId);
+}
+const e8Kids = childIds(doc, 'e8');
+assert(e8Kids.length >= 8, 'e8 should have many kids');
+// Variable-height scrapbook pills: midpoint of stack block (first top → last bot).
 const edges = e8Kids.map((id) => {
-  const n = findNode(doc.nodes, id);
+  const n = findNodeById(doc.nodes, id);
   const label = displayCaption(n.title);
   const { h } = pillSize(label, {
     reserveFold: !!(n.children && n.children.length),
@@ -112,8 +106,9 @@ assert(
 );
 
 // M10: collapse e8 → height shrinks; expand again → restores
-const collapsedDoc = toggleFold(doc, 'e8');
-assert(isCollapsed(collapsedDoc, 'e8'), 'e8 collapsed');
+const e8 = findNodeById(doc.nodes, 'e8');
+const collapsedDoc = toggleFold(doc, e8.sessionKey);
+assert(isCollapsed(collapsedDoc, e8.sessionKey), 'e8 collapsed');
 const collapsed = pack(collapsedDoc);
 assert(
   collapsed.viewBox.h < expanded.viewBox.h - 100,
@@ -122,7 +117,7 @@ assert(
 assert(!collapsed.nodes['e8-1'], 'collapsed kids omitted from pack');
 assert(collapsed.nodes.e8, 'collapsed parent still placed');
 
-const reexpanded = pack(toggleFold(collapsedDoc, 'e8'));
+const reexpanded = pack(toggleFold(collapsedDoc, e8.sessionKey));
 assert(
   Math.abs(reexpanded.viewBox.h - expanded.viewBox.h) < 1,
   're-expand restores height',
@@ -139,15 +134,7 @@ function shortLabel(title) {
   return title.length > 36 ? title.slice(0, 34) + '…' : title;
 }
 function findTitle(d, id) {
-  const walk = (nodes) => {
-    for (const n of nodes) {
-      if (n.id === id) return n.title;
-      const hit = walk(n.children || []);
-      if (hit != null) return hit;
-    }
-    return null;
-  };
-  return walk(d.nodes);
+  return findNodeById(d.nodes, id)?.title ?? null;
 }
 for (const id of ['relate', 'ism', 'e8']) {
   const label = shortLabel(findTitle(doc, id));
@@ -178,14 +165,6 @@ for (const id of ['relate', 'ism', 'e8']) {
 }
 
 // M13: siblings under the *same parent* share a common left edge (not tree-wide depth)
-function findNodeById(nodes, id) {
-  for (const n of nodes) {
-    if (n.id === id) return n;
-    const hit = findNodeById(n.children || [], id);
-    if (hit) return hit;
-  }
-  return null;
-}
 function leftEdge(packed, d, id) {
   const n = findNodeById(d.nodes, id);
   const pos = packed.nodes[id];
@@ -213,9 +192,9 @@ function assertSiblingLeftAlign(packed, d, parentId) {
 let siblingGroupsChecked = 0;
 function walkParents(nodes) {
   for (const n of nodes) {
-    if (!n?.id) continue;
-    if (n.children?.length && !isCollapsed(doc, n.id)) {
-      if (assertSiblingLeftAlign(expanded, doc, n.id) >= 2) siblingGroupsChecked++;
+    if (!n?.writtenId) continue;
+    if (n.children?.length && !n.collapsed) {
+      if (assertSiblingLeftAlign(expanded, doc, n.writtenId) >= 2) siblingGroupsChecked++;
       walkParents(n.children);
     }
   }

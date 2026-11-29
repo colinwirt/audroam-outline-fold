@@ -23,6 +23,8 @@ import {
   validateDocument,
   createMapView,
   seedColdStartFold,
+  hasSavedFold,
+  sessionKeyFromAttribute,
   mapResumeStorageKey,
   loadMapResume,
   overlayResumeOnLayout,
@@ -56,7 +58,7 @@ import {
 
 function findNode(nodes: OutlineNode[], id: string): OutlineNode | undefined {
   for (const n of nodes) {
-    if (n.id === id) return n;
+    if (n.sessionKey === id || n.writtenId === id) return n;
     if (n.children) {
       const hit = findNode(n.children, id);
       if (hit) return hit;
@@ -65,20 +67,58 @@ function findNode(nodes: OutlineNode[], id: string): OutlineNode | undefined {
   return undefined;
 }
 
+/** Signature of authored/in-memory fold: session keys of collapsed nodes. */
+function collapsedKeys(d: OutlineFoldDoc): string[] {
+  const ids: string[] = [];
+  const walk = (nodes: OutlineNode[] | undefined) => {
+    for (const n of nodes ?? []) {
+      if (n.collapsed) ids.push(n.sessionKey);
+      walk(n.children);
+    }
+  };
+  walk(d.nodes);
+  return ids.sort();
+}
+
+function applyCollapsedFrom(src: OutlineFoldDoc, dest: OutlineFoldDoc): OutlineFoldDoc {
+  const bySession = new Map<string, boolean>();
+  const byWritten = new Map<string, boolean>();
+  const walk = (nodes: OutlineNode[] | undefined) => {
+    for (const n of nodes ?? []) {
+      bySession.set(n.sessionKey, n.collapsed);
+      if (n.writtenId) byWritten.set(n.writtenId, n.collapsed);
+      walk(n.children);
+    }
+  };
+  walk(src.nodes);
+  const apply = (nodes: OutlineNode[]): OutlineNode[] =>
+    nodes.map((n) => {
+      const collapsed = n.writtenId && byWritten.has(n.writtenId)
+        ? byWritten.get(n.writtenId)!
+        : (bySession.get(n.sessionKey) ?? n.collapsed);
+      return {
+        ...n,
+        collapsed,
+        children: n.children ? apply(n.children) : n.children,
+      };
+    });
+  return { ...dest, nodes: apply(dest.nodes) };
+}
+
 function runValidate(text: string): ValidationResult {
   return validateDocument(text);
 }
 
-/** Signature of the fold state authored in the source text. */
+/** Signature of the fold state authored in the source text (`node.collapsed` / `(+)`). */
 function foldSig(d: OutlineFoldDoc | null | undefined): string {
   if (!d) return '';
-  return d.fold.mode + ':' + [...d.fold.ids].sort().join(',');
+  return collapsedKeys(d).join(',');
 }
 
 /**
  * Live parser: edit in the textarea; Outline preview via toHtml + toggleFold;
  * Map preview via package createMapView (auto-pack). Shared fold state —
- * serialize syncs fold-/fold+ back into the source. Multi-doc library in
+ * serialize writes `(+)` / `node.collapsed` back into the source. Multi-doc library in
  * localStorage (browser-only notetaker).
  */
 
@@ -222,18 +262,8 @@ export default function App() {
         const stale = isResumeStale(resume, known);
         if (stale.stale) resume = softResetResume(resume, { keepCamera: true });
       }
-      if (resume?.fold?.ids) {
-        doc = {
-          ...doc,
-          fold: {
-            mode: resume.fold.mode || doc.fold.mode,
-            ids: [...resume.fold.ids],
-          },
-          frontmatter: doc.frontmatter
-            ? { ...doc.frontmatter, foldIds: [...resume.fold.ids] }
-            : doc.frontmatter,
-        };
-      } else {
+      // Fold lives in the text (`node.collapsed`). Resume no longer stores a fold list.
+      if (!hasSavedFold(doc)) {
         doc = seedColdStartFold(doc);
       }
       layout = overlayResumeOnLayout(layout as Parameters<typeof overlayResumeOnLayout>[0], resume) as MapLayout;
@@ -242,7 +272,7 @@ export default function App() {
     }
     setValidation(next);
     layoutRef.current = layout;
-    const rootId = doc?.nodes?.[0]?.id;
+    const rootId = doc?.nodes?.[0]?.sessionKey;
     focusIdRef.current =
       (resume?.focusId && doc && collectNodeIds(doc.nodes).includes(resume.focusId)
         ? resume.focusId
@@ -255,22 +285,12 @@ export default function App() {
       textRef.current = next;
       let result = runValidate(next);
       const sig = foldSig(result.doc);
-      // Typing a caption must not reset Map/Outline fold to the text's
-      // frontmatter when the user did not edit the fold line (cold-start seed /
-      // resume fold lives in memory only until the next fold action serializes).
+      // Typing a caption must not reset Map/Outline fold when the user did not
+      // edit a `(+)` marker (cold-start seed lives in memory until a fold
+      // action serializes it).
       const cur = docRef.current;
       if (result.doc && cur && sig === textFoldSigRef.current && foldSig(cur) !== sig) {
-        const ids = [...cur.fold.ids];
-        result = {
-          ...result,
-          doc: {
-            ...result.doc,
-            fold: { mode: cur.fold.mode, ids },
-            frontmatter: result.doc.frontmatter
-              ? { ...result.doc.frontmatter, foldIds: [...ids] }
-              : result.doc.frontmatter,
-          },
-        };
+        result = { ...result, doc: applyCollapsedFrom(cur, result.doc) };
       }
       textFoldSigRef.current = sig;
       setValidation(result);
@@ -283,7 +303,7 @@ export default function App() {
     (id: string) => {
       const current = docRef.current;
       if (!current) return;
-      const next = toggleFold(current, id);
+      const next = toggleFold(current, sessionKeyFromAttribute(id));
       docRef.current = next;
       const synced = serialize(next);
       const syncedResult = runValidate(synced);
@@ -518,7 +538,7 @@ export default function App() {
               viewer.close();
             }
             setRevealed((r) => ({ ...r, [id]: plaintext }));
-            if (isCollapsed(current, id)) onToggleFold(id);
+            if (isCollapsed(current, node.sessionKey)) onToggleFold(node.sessionKey);
             return true;
           } catch {
             return false;
@@ -588,7 +608,6 @@ export default function App() {
     if (!host || mapRef.current) return;
     const emptyDoc: OutlineFoldDoc = {
       nodes: [],
-      fold: { mode: '-', ids: [] },
     };
     const map = createMapView(host, {
       getDoc: () => docRef.current ?? emptyDoc,
@@ -638,7 +657,6 @@ export default function App() {
         }
         const state: MapResumeState = {
           version: 1,
-          fold: { mode: d.fold.mode, ids: [...d.fold.ids] },
           camera: { x: m.cam.x, y: m.cam.y, k: m.cam.k },
           nudges: Object.keys(nudges).length ? nudges : undefined,
           focusId: focusIdRef.current,
