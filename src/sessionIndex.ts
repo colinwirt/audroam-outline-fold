@@ -2,8 +2,14 @@
  * Session index: every node has `sessionKey` (`__sid-N`), including nodes with
  * a `writtenId`. The index carries that key across re-parses and looks nodes up.
  *
- * Carry order: (1) `writtenId`, (2) the line map between the old and new text,
- * (3) caption + depth. A carried key is written onto `sessionKey` only.
+ * The index is the one owner of identity (0.7.15). A key is minted once, when a node is
+ * first seen, and carried to the node's next object on every re-parse; it is never
+ * derived from a node's place. parse() writes a place key so a lone tree works on its
+ * own, but the index never keeps a place key: a node it cannot carry gets a fresh one.
+ *
+ * Carry order: (1) `writtenId`, (2) text alignment between the old and new text
+ * (unchanged, moved, then edited lines), (3) caption + depth, for trees with no lines.
+ * A carried key is written onto `sessionKey` only.
  * `writtenId` is the authored `<id:>`. Serialize writes that and never the session key.
  * A duplicate written id never shares a key: the first line in document order owns it.
  * Line numbers come from the last parse. A lineless tree keeps the line last
@@ -89,33 +95,107 @@ function preorder(roots: OutlineNode[]): OutlineNode[] {
 }
 
 /**
- * A same-size hunk whose lines are the same texts in a new order (Alt+Up / Alt+Down).
- * Old line → new line, matched in order so two identical lines do not cross.
- * Null when any line was edited: that hunk stays positional so typing keeps its key.
+ * 0.7.15: parse() gives every node a key so a lone tree can be used on its own, but that
+ * key is only the node's preorder place in that one parse. It is never an identity: the
+ * session index mints identities and carries them; a node it has not carried or minted
+ * never keeps a key it got from parse. (Before 0.7.15 the index trusted that key, so a
+ * line typed above a node took the node's key: two pills on one key, the wrong fold.)
  */
-function hunkReorder(a: string[], b: string[], start: number, n: number): Map<number, number> | null {
-  if (n === 0) return null;
-  let moved = false;
-  const queues = new Map<string, number[]>();
-  for (let i = 0; i < n; i++) {
-    if (a[start + i] !== b[start + i]) moved = true;
-    const q = queues.get(a[start + i]!) ?? [];
-    q.push(start + i);
-    queues.set(a[start + i]!, q);
+const PARSE_PLACE = new WeakSet<OutlineNode>();
+/** Parser hook: `node.sessionKey` is its place in this parse, not an identity. */
+export function markParsePlaceKey(node: OutlineNode): void {
+  PARSE_PLACE.add(node);
+}
+
+/** Caption of a source line: no indent, no bullet. */
+const lineCaption = (line: string): string => line.trim().replace(/^[-*+](?:\s+|$)/, '').trim();
+const lineIndent = (line: string): number => line.length - line.trimStart().length;
+
+/** How alike two edited lines are: shared caption prefix + suffix, +1 for the same indent. 0 = unrelated. */
+function likeness(x: string, y: string): number {
+  const cx = lineCaption(x);
+  const cy = lineCaption(y);
+  const n = Math.min(cx.length, cy.length);
+  let pre = 0;
+  while (pre < n && cx[pre] === cy[pre]) pre++;
+  let suf = 0;
+  while (suf < n - pre && cx[cx.length - 1 - suf] === cy[cy.length - 1 - suf]) suf++;
+  if (!pre && !suf) return 0;
+  return pre + suf + (lineIndent(x) === lineIndent(y) ? 1 : 0);
+}
+
+/** Longest common subsequence of equal lines: pairs [i, j] in order (indices into xs / ys). */
+function equalRuns(xs: string[], ys: string[]): [number, number][] {
+  const n = xs.length;
+  const m = ys.length;
+  if (!n || !m) return [];
+  if (n * m > 4_000_000) {
+    // Very large paste: pair lines that occur once on each side, in order.
+    const count = (l: string[]) => { const c = new Map<string, number>(); for (const s of l) c.set(s, (c.get(s) ?? 0) + 1); return c; };
+    const cx = count(xs);
+    const cy = count(ys);
+    const at = new Map<string, number>();
+    ys.forEach((s, j) => { if (cy.get(s) === 1) at.set(s, j); });
+    const out: [number, number][] = [];
+    let last = -1;
+    xs.forEach((s, i) => {
+      const j = cx.get(s) === 1 ? at.get(s) : undefined;
+      if (j !== undefined && j > last) { out.push([i, j]); last = j; }
+    });
+    return out;
   }
-  if (!moved) return null;
-  const out = new Map<number, number>();
-  for (let i = 0; i < n; i++) {
-    const old = queues.get(b[start + i]!)?.shift();
-    if (old === undefined) return null;
-    out.set(old, start + i);
+  const dp: Uint32Array[] = [];
+  for (let i = 0; i <= n; i++) dp.push(new Uint32Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i]![j] = xs[i] === ys[j] ? dp[i + 1]![j + 1]! + 1 : Math.max(dp[i + 1]![j]!, dp[i]![j + 1]!);
+    }
   }
-  for (const q of queues.values()) if (q.length) return null;
+  const out: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    if (xs[i] === ys[j]) { out.push([i, j]); i++; j++; }
+    else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) i++;
+    else j++;
+  }
   return out;
 }
 
-/** old line → new line for lines outside the edit (and a same-size hunk line for line). */
-function lineMap(a: string[], b: string[]): Map<number, number> {
+/** Edited lines inside one gap, paired in order by likeness (no pair below 1). */
+function pairEdited(xs: string[], ys: string[]): [number, number][] {
+  const n = xs.length;
+  const m = ys.length;
+  if (!n || !m) return [];
+  // One run of lines replaced by as many lines between unchanged neighbours: the same lines, edited.
+  if (n === m) return xs.map((_, i) => [i, i] as [number, number]);
+  const best: Float64Array[] = [];
+  for (let i = 0; i <= n; i++) best.push(new Float64Array(m + 1));
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      const w = likeness(xs[i]!, ys[j]!);
+      best[i]![j] = Math.max(best[i + 1]![j]!, best[i]![j + 1]!, w > 0 ? w + best[i + 1]![j + 1]! : 0);
+    }
+  }
+  const out: [number, number][] = [];
+  let i = 0;
+  let j = 0;
+  while (i < n && j < m) {
+    const w = likeness(xs[i]!, ys[j]!);
+    if (w > 0 && best[i]![j] === w + best[i + 1]![j + 1]!) { out.push([i, j]); i++; j++; }
+    else if (best[i + 1]![j]! >= best[i]![j + 1]!) i++;
+    else j++;
+  }
+  return out;
+}
+
+/**
+ * Old line → new line, by text alignment (never by index alone): the unchanged head and
+ * tail, then the longest run of equal lines inside the edit, then lines that moved
+ * (same text, not blank), then edited lines between those anchors, paired by likeness.
+ * A line with no partner is new (it gets a fresh key) or gone (its key is dropped).
+ */
+export function alignLines(a: string[], b: string[]): Map<number, number> {
   const m = new Map<number, number>();
   let p = 0;
   while (p < a.length && p < b.length && a[p] === b[p]) p++;
@@ -123,13 +203,40 @@ function lineMap(a: string[], b: string[]): Map<number, number> {
   while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++;
   for (let i = 0; i < p; i++) m.set(i, i);
   for (let i = 0; i < s; i++) m.set(a.length - 1 - i, b.length - 1 - i);
-  const ha = a.length - p - s;
-  const hb = b.length - p - s;
-  if (ha === hb) {
-    const reordered = hunkReorder(a, b, p, ha);
-    if (reordered) for (const [ol, nl] of reordered) m.set(ol, nl);
-    else for (let i = 0; i < ha; i++) m.set(p + i, p + i);
+  const A = a.slice(p, a.length - s);
+  const B = b.slice(p, b.length - s);
+  if (!A.length || !B.length) return m;
+  const pairs = equalRuns(A, B);
+  const usedA = new Set(pairs.map(([i]) => i));
+  const usedB = new Set(pairs.map(([, j]) => j));
+  // Moved lines: same text elsewhere in the edit (Alt+Up / Alt+Down, cut and paste).
+  const free = new Map<string, number[]>();
+  A.forEach((line, i) => {
+    if (usedA.has(i) || !lineCaption(line)) return;
+    (free.get(line) ?? free.set(line, []).get(line)!).push(i);
+  });
+  const moved: [number, number][] = [];
+  B.forEach((line, j) => {
+    if (usedB.has(j)) return;
+    const i = free.get(line)?.shift();
+    if (i === undefined) return;
+    moved.push([i, j]);
+    usedA.add(i);
+    usedB.add(j);
+  });
+  // Edited lines: within each gap between equal anchors, pair what is left.
+  const anchors = [[-1, -1] as [number, number], ...pairs, [A.length, B.length] as [number, number]];
+  const edited: [number, number][] = [];
+  for (let k = 0; k + 1 < anchors.length; k++) {
+    const [i0, j0] = anchors[k]!;
+    const [i1, j1] = anchors[k + 1]!;
+    const gi: number[] = [];
+    const gj: number[] = [];
+    for (let i = i0 + 1; i < i1; i++) if (!usedA.has(i)) gi.push(i);
+    for (let j = j0 + 1; j < j1; j++) if (!usedB.has(j)) gj.push(j);
+    for (const [x, y] of pairEdited(gi.map((i) => A[i]!), gj.map((j) => B[j]!))) edited.push([gi[x]!, gj[y]!]);
   }
+  for (const [i, j] of [...pairs, ...moved, ...edited]) m.set(p + i, p + j);
   return m;
 }
 
@@ -153,37 +260,62 @@ export function createSessionIndex(): SessionIndex {
     if (Number.isFinite(n) && n > seq) seq = n;
   };
 
+  /** Session key `k` now names `n` (and only `n`). */
+  const bind = (n: OutlineNode, k: SessionKey): void => {
+    keyByNode.set(n, k);
+    nodeByKey.set(k, n);
+    n.sessionKey = k;
+    PARSE_PLACE.delete(n);
+  };
+
+  /**
+   * A key `n` brought with it that the index may keep: written by an index (a fold clone,
+   * a host copy), not a parse place, not `__sid-0`, and not another node's key.
+   */
+  const ownKey = (n: OutlineNode): SessionKey | null => {
+    const k = n.sessionKey;
+    if (!k || PARSE_PLACE.has(n) || k === makeSessionKey(0)) return null;
+    const holder = nodeByKey.get(k);
+    return holder && holder !== n ? null : k;
+  };
+
   const keyOf = (n: OutlineNode): string => {
     let k = keyByNode.get(n);
     if (!k) {
-      if (n.sessionKey && !nodeByKey.has(n.sessionKey)) {
-        k = n.sessionKey;
-        claim(k);
-      } else {
-        k = mint();
-        n.sessionKey = k;
-      }
-      keyByNode.set(n, k);
-      nodeByKey.set(k, n);
+      const own = ownKey(n);
+      if (own) claim(own);
+      k = own ?? mint();
+      bind(n, k);
     }
     return k;
   };
 
-  /** Re-read maps from the current tree (in-place edits, minted ids). */
+  /**
+   * Re-read maps from the current tree. Nodes that already have a key are bound first,
+   * so a node seen for the first time can never take a key that belongs to another
+   * node later in the tree (document order does not decide identity).
+   */
   const rebuild = (): void => {
     nodeByKey = new Map();
     keyByRef = new Map();
     dups = new Map();
     ordered = [];
     keyByLine = new Map();
-    for (const n of preorder(roots || [])) {
+    const all = preorder(roots || []);
+    for (const n of all) {
       const carried = keyByNode.get(n);
-      if (carried) claim(carried as SessionKey);
-      else if (n.sessionKey) claim(n.sessionKey);
+      if (!carried) continue;
+      claim(carried);
+      if (nodeByKey.has(carried)) keyByNode.delete(n); // one node object per key
+      else nodeByKey.set(carried, n);
     }
-    for (const n of preorder(roots || [])) {
+    for (const n of all) {
+      if (keyByNode.has(n)) continue;
+      const own = ownKey(n);
+      if (own) { claim(own); bind(n, own); }
+    }
+    for (const n of all) {
       const k = keyOf(n);
-      nodeByKey.set(k, n);
       ordered.push(k);
       const line = parsedLineOf(n);
       if (line !== null) lineByKey.set(k, line);
@@ -216,6 +348,7 @@ export function createSessionIndex(): SessionIndex {
       const sk = k as SessionKey;
       keyByNode.set(n, sk);
       n.sessionKey = sk;
+      PARSE_PLACE.delete(n);
       taken.add(k);
       return true;
     };
@@ -230,11 +363,11 @@ export function createSessionIndex(): SessionIndex {
       seenFixed.add(n.writtenId);
       adopt(n, oldByFixed.get(n.writtenId));
     }
-    // (2) Line map between the two parses.
+    // (2) Text alignment between the two parses (unchanged, moved and edited lines).
     const a = parsedLinesOf(prev);
     const b = parsedLinesOf(next);
     if (a && b) {
-      const map = lineMap(a, b);
+      const map = alignLines(a, b);
       const oldAt = new Map<number, string>();
       for (const o of oldNodes) {
         const l = parsedLineOf(o);
@@ -249,7 +382,9 @@ export function createSessionIndex(): SessionIndex {
         if (ol !== undefined) adopt(n, oldAt.get(ol));
       }
     }
-    // (3) Caption + depth, in order (trees with no line information).
+    // (3) Caption + depth, in order: only for trees with no line information (fold
+    // clones, composed docs). With lines, a node the alignment left unpaired is new.
+    if (a && b) return;
     const pool = new Map<string, string[]>();
     for (const o of oldNodes) {
       const k = keyByNode.get(o);

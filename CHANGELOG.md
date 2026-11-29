@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+A session key is a node's identity for the whole session. A new line gets a fresh key; no other node's key changes.
+
+- The session index is the only place keys are minted. `parse()` still gives each node a place key so a lone tree works, but the index never keeps a place key as an identity: a node it cannot carry gets a fresh key. Before, a line typed above a node took that node's key (two Map pills on one key, the wrong fold and focus).
+- Keys are carried across a re-parse by text alignment: written id, then unchanged lines, moved lines, then edited lines paired by likeness within the edit. An unpaired line is new or gone; caption matching is only used for trees with no line information.
+- Nodes that already have a key are bound before new ones, so document order never decides who owns a key.
+
 ## 0.7.14 — 2026-11-30
 
 `<a:x>` is an authored anchor id, the same as `<id:x>` (the packfold spelling).
