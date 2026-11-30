@@ -1,6 +1,6 @@
 import { findSealedOrphans, syncSealedLabels, isEncRef, KID_RE } from './sealedState.js';
 import { ID_TAG_NAMES, sessionKey, writtenId } from './ids.js';
-import { recordParsedLine, recordParsedLines } from './sessionIndex.js';
+import { markParsePlaceKey, recordParsedLine, recordParsedLines } from './sessionIndex.js';
 
 /** `<enc:KEYID>` (of-seal-v2): the line names a key id only. */
 function encRef(body: string): SealedPayload | null {
@@ -809,7 +809,10 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
   const assign = (list: OutlineNode[]) => {
     for (const n of list) {
       seq += 1;
+      // A place key for this tree alone. The session index replaces it with the node's
+      // identity (carried or freshly minted); it never keeps a place key as an identity.
       n.sessionKey = sessionKey(seq);
+      markParsePlaceKey(n);
       n.collapsed = collapsedLines.has(n) && !!n.children?.length;
       if (n.children?.length) assign(n.children);
     }
