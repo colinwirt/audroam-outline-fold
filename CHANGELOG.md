@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.7.15 — 2026-11-30
+
 A session key is a node's identity for the whole session. A new line gets a fresh key; no other node's key changes.
 
 - The session index is the only place keys are minted. `parse()` still gives each node a place key so a lone tree works, but the index never keeps a place key as an identity: a node it cannot carry gets a fresh key. Before, a line typed above a node took that node's key (two Map pills on one key, the wrong fold and focus).
