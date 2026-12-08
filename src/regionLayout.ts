@@ -24,6 +24,15 @@ export const REGION_OUTER = 20;
 const LABEL_H = 22;
 export const MAX_REGION_DEPTH = 4;
 
+/**
+ * The one key of a row inside a region doc: its written id, else its session key.
+ * Layout, visible rows, pills, fold and clouds all use it (scoped by region), so a
+ * fold view clone keeps the same key as the zone row it was cloned from.
+ */
+export function regionRowKey(n: OutlineNode): string {
+  return n.writtenId ?? n.sessionKey;
+}
+
 export interface RegionHostSpec {
   id: RegionId;
   kind: 'sealed' | 'record';
@@ -192,6 +201,22 @@ function layoutLocal(host: RegionHostSpec, all: RegionHostSpec[], deps: RegionLa
     meta.set(v.key, { title: v.n.title, depth: v.parentKey === null ? 0 : 1, n: v.n, parentKey: v.parentKey });
     if (v.parentKey !== null) (kids.get(v.parentKey) ?? kids.set(v.parentKey, []).get(v.parentKey)!).push(v.key);
   }
+  // An open sealed zone's first row is the sealed branch itself, and the Map already draws
+  // that line as the outer anchor ("🔓 <caption>"). Do not draw it again inside the
+  // region: its children become the region's top rows, joined to the outer anchor.
+  // (The host anchor may be the main line's view key, so match the zone's single root row.)
+  const zoneRoot = doc.nodes.length === 1 ? doc.nodes[0] : undefined;
+  const mirror = host.kind === 'sealed' && zoneRoot ? regionRowKey(zoneRoot) : null;
+  if (mirror !== null) {
+    boxes.delete(mirror);
+    meta.delete(mirror);
+    for (const mt of meta.values()) {
+      if (mt.parentKey !== mirror) continue;
+      mt.parentKey = null;
+      mt.depth = 0;
+    }
+    kids.delete(mirror);
+  }
   const nested = placeRegions(boxes, (k) => kids.get(k) ?? [], host.id, all, deps, depth);
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const grow = (b: RegionBox) => { x0 = Math.min(x0, b.x); y0 = Math.min(y0, b.y); x1 = Math.max(x1, b.x + b.w); y1 = Math.max(y1, b.y + b.h); };
@@ -201,7 +226,7 @@ function layoutLocal(host: RegionHostSpec, all: RegionHostSpec[], deps: RegionLa
   const out: Local = {
     boxes: [...boxes].map(([k, b]) => {
       const mt = meta.get(k)!;
-      const id = mt.n.writtenId ?? mt.n.sessionKey;
+      const id = regionRowKey(mt.n);
       const foldable = !!mt.n.children?.length;
       const collapsed = foldable && collapsedIn(id, mt.n);
       return {
@@ -215,7 +240,7 @@ function layoutLocal(host: RegionHostSpec, all: RegionHostSpec[], deps: RegionLa
         foldable,
         collapsed,
         hidden: collapsed ? mt.n.children!.length : 0,
-        ...(mt.parentKey !== null && meta.has(mt.parentKey) ? { parent: scopeId(host.id, meta.get(mt.parentKey)!.n.writtenId ?? meta.get(mt.parentKey)!.n.sessionKey) } : {}),
+        ...(mt.parentKey !== null && meta.has(mt.parentKey) ? { parent: scopeId(host.id, regionRowKey(meta.get(mt.parentKey)!.n)) } : {}),
       };
     }),
     regions: nested,

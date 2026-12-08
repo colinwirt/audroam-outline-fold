@@ -57,7 +57,7 @@ import {
   type Pt,
 } from './mapGesture.js';
 import { CLOUD_OUTER, cloudHull, cloudPad, cloudSvg, regionHull, regionSvg, wrapPlain, type MapRegion } from './mapRegion.js';
-import { placeRegions, innerRegionEdges, type PlacedBox, type PlacedRegion, type RegionHostSpec } from './regionLayout.js';
+import { placeRegions, innerRegionEdges, regionRowKey, type PlacedBox, type PlacedRegion, type RegionHostSpec } from './regionLayout.js';
 import { createRegionFoldStore, isMemoryOnlyRegion, revealScopedId, type RegionFoldStore } from './regionFold.js';
 import { parseScopedId, scopeId } from './scopedId.js';
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
@@ -5273,10 +5273,12 @@ export function createMapView(
     const sz = nodeMeasure(d, n, pos, key);
     return { w: sz.w, h: sz.h };
   }
-  /** Key of a row inside a region doc: its local id (rows get session ids there). */
-  function regionKey(n: OutlineNode): string {
-    return n.writtenId ?? vkey(n);
-  }
+  /**
+   * Key of a row inside a region doc: `writtenId ?? sessionKey` (the zone owns its keys).
+   * Never the main Map's view index: region rows are laid out from fold view clones, and
+   * the index gives each clone a new key, so pack and pills missed each other (rows stacked).
+   */
+  const regionKey = regionRowKey;
   function visibleKeyed(d0: OutlineFoldDoc, region?: string): { n: OutlineNode; key: string; parentKey: string | null }[] {
     const d = region ? rfold.viewDoc(region, d0) : d0;
     const out: { n: OutlineNode; key: string; parentKey: string | null }[] = [];
