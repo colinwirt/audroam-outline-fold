@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.7.16 — 2026-12-08
+
+An open sealed region no longer draws its own branch twice, and its rows stay where they were placed.
+
+- An unlocked sealed zone starts with the sealed branch itself, which the Map already draws as the outer line (with the open-lock mark). The region no longer draws that row again. The zone's children are the region's top rows, and the connector runs from the outer line to each of them. A zone with no children shows no row inside the region.
+- Rows inside a region use one key, the written id or else the session key, for both layout and drawing. Before, the layout asked the page's session index for each row's key and got a new key on every fold view clone, so positions were stored under one key and read under another. Rows without an id stacked on one spot and the connectors looped.
+
 ## 0.7.15 — 2026-11-30
 
 A session key is a node's identity for the whole session. A new line gets a fresh key; no other node's key changes.
