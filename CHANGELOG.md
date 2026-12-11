@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+## 0.7.17 — 2026-12-11
+
+A note with trailing blocks this package does not parse keeps them, a note that declares a format version (of4) opens read-only, and Tab in an open sealed zone no longer loses the caret.
+
+- Trailing `--- name ---` blocks other than `layout`, `assets`, `keyring`, `keys` and `payloads` (`info`, `config`, `format`, `data`, `meta`, `ct <name>`, or any other name) are kept as written in `doc.trailer`, and `serialize` writes them back unchanged, in the order they were read. Before, a lone `info`, `data` or `format` block came back as outline nodes, and two blocks together lost one: `data` then `format` dropped `format`, and `layout` then `data` dropped `data`.
+- A block is found from its closing `---` upward, so one block no longer swallows the one above it. A header inside the outline, or a block with no closing `---`, is still body text.
+- A copy of a document made by a fold, a task toggle or a Map tick carries its trailing blocks.
+- A `version:` key in the leading frontmatter, a trailing `layout`, `info` or `meta` block, or an unnamed trailing `---` block marks the note as of4. `parse` sets `doc.of4` (`{ version, source }`). A version in `config`, `data` or the outline does not count.
+- `isOf4` and `docVersion` take note text or a parsed document.
+- `serialize`, `portableCopy` and `cleanCopy` throw `ReadOnlyDocError` (`code: 'of4-read-only'`, `version`) for an of4 document, and `cleanIds` returns the text unchanged.
+- `createOutlineDoc` gains `readOnly` and `of4`. For a note loaded as of4, `setText`, `toggleTask`, `toggleFold`, `setFoldLevel` and zone edits are refused with a `refused` event (`{ action: 'edit', reason: 'read-only', version }`), the text is not touched, and `serialise()`, `sealNode` and `removeSeal` throw `ReadOnlyDocError`. Loading another note with `source: 'load'` re-checks.
+- A line indented less than the first line of the note no longer gets depth -1 (and a `serialize` RangeError). It starts a new base indent at depth 0.
 - Tab and Shift-Tab in an unlocked sealed zone keep the caret and the selection. The zone's Tab handler stops the key from reaching the editor, so it never counted as typing: a Map follow that re-asserted the focused row right after the indent moved the caret to that row, usually the zone's first line, and the selection was lost. A follow no longer moves the caret of a zone that has focus and was typed in within the last 1.5 s.
 
 ## 0.7.16 — 2026-12-08
