@@ -20,9 +20,12 @@ import { canonTag } from './tagSpelling.js';
 import { NODE_COLOURS, COLOUR_ALIASES, resolveColour } from './nodeColour.js';
 import { markdownLinkSpans, parseHopTarget, parseNoteTarget } from './captionRich.js';
 import { scanVersion, type DocVersion } from './trailingBlocks.js';
+import { trailingPluginTag, type TagRegistry } from './tagPlugins.js';
+import { defaultTagRegistry } from './defaultTags.js';
 import type {
   NodeLink,
   NodeFlag,
+  NodeTag,
   NodeKind,
   OutlineFoldDoc,
   OutlineFrontmatter,
@@ -260,7 +263,8 @@ function endsWithKnownTag(core: string): boolean {
 function parseTitleAndMeta(
   content: string,
   collapsedMarker: string,
-  expandedMarker?: string,
+  expandedMarker: string | undefined,
+  pluginTags: readonly string[],
 ): {
   id?: string;
   idTag?: 'id' | 'a';
@@ -284,6 +288,7 @@ function parseTitleAndMeta(
   noteLinkTags?: Record<string, string>;
   links?: NodeLink[];
   tagSpellings?: TagSpellings;
+  tags?: NodeTag[];
 } {
   const masked = maskCodeSpans(content.trim());
   let rest = masked.text;
@@ -475,9 +480,20 @@ function parseTitleAndMeta(
   }
 
   // Caption-first: peel trailing <id:…> / enc / kind / flag from title end.
+  const pluginTagsRead: NodeTag[] = [];
+  let peeled = -1;
   progressed = true;
   while (progressed) {
     progressed = false;
+    peeled += 1;
+
+    const pm = trailingPluginTag(rest, pluginTags);
+    if (pm) {
+      pluginTagsRead.push({ name: pm[1]!, body: pm[2]!, source: pm[0].trim(), tail: peeled });
+      rest = rest.slice(0, rest.length - pm[0].length).trimEnd();
+      progressed = true;
+      continue;
+    }
 
     let m = rest.match(FLAG_TRAILING);
     if (m) {
@@ -662,6 +678,7 @@ function parseTitleAndMeta(
     noteLinkTags: Object.keys(noteLinkTags).length ? noteLinkTags : undefined,
     links: links.length ? links : undefined,
     tagSpellings: keptSpellings(spelling, { id, kind, action, thread, db: dbRef, color: color && colorFill ? `${color}:fill` : color, font }, idTag),
+    tags: pluginTagsRead.length ? pluginTagsRead.reverse().map((t) => ({ ...t, body: unmaskCodeSpans(t.body, masked.spans), source: unmaskCodeSpans(t.source!, masked.spans) })) : undefined,
   };
 }
 
@@ -703,6 +720,8 @@ export interface ParseOptions {
    * `(+)` sets `collapsed` on a node that has children.
    */
   sessionIds?: boolean | { prefix?: string };
+  /** Tag plugins whose trailing tags are read into `node.tags`. Default: `<p:>`. */
+  tags?: TagRegistry;
 }
 
 /**
@@ -719,6 +738,7 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
   const body = peeled.outline;
   const collapsedMarker = fm.collapsedMarker ?? DEFAULT_COLLAPSED;
   const expandedMarker = fm.expandedMarker;
+  const pluginTags = (opts?.tags ?? defaultTagRegistry).names();
 
   const lines = body.split(/\r?\n/);
   // Lines before the outline body (frontmatter): parsed lines are text lines.
@@ -763,7 +783,7 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
       depth = indentToDepth.length - 1;
     }
 
-    const meta = parseTitleAndMeta(content, collapsedMarker, expandedMarker);
+    const meta = parseTitleAndMeta(content, collapsedMarker, expandedMarker, pluginTags);
     const node: OutlineNode = {
       title: meta.title,
       depth,
@@ -790,6 +810,7 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
     if (meta.noteLinkTags) node.noteLinkTags = meta.noteLinkTags;
     if (meta.links) node.links = meta.links;
     if (meta.tagSpellings) node.tagSpellings = meta.tagSpellings;
+    if (meta.tags) node.tags = meta.tags;
     if (meta.inlineCollapsed) collapsedLines.add(node);
 
     while (stack.length && stack[stack.length - 1].depth >= depth) {

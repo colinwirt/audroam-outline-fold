@@ -177,6 +177,23 @@ export interface OutlineNode {
    * The same block may also carry document keys (fold, markers, fontSize).
    */
   layout?: NodeLayout;
+  /**
+   * Trailing tags read by a tag plugin (`<p:…>`), in source order. The core keeps each
+   * one as written; the plugin reads `body`.
+   */
+  tags?: NodeTag[];
+}
+
+/** A plugin tag on a line. See `OutlineNode.tags`. */
+export interface NodeTag {
+  /** Tag name, e.g. `p`. */
+  name: string;
+  /** The text after the colon, trimmed. */
+  body: string;
+  /** The tag exactly as written (`<p: a..b >`). Written back while it still holds `body`. */
+  source?: string;
+  /** How many trailing tags followed it on the line, so it is written back in the same place. */
+  tail?: number;
 }
 
 /** One link on a line. See `OutlineNode.links`. */

@@ -3,6 +3,7 @@ export type {
   NodeKind,
   NodeLayout,
   NodeLink,
+  NodeTag,
   OutlineFoldDoc,
   OutlineFrontmatter,
   OutlineNode,
@@ -13,11 +14,28 @@ export type {
   ToHtmlOptions,
 } from './types.js';
 export type { SessionKey, WrittenId } from './ids.js';
-export { sessionKey, sessionKeyFromAttribute, writtenId as asWrittenId } from './ids.js';
+export { sessionKey, sessionKeyFromAttribute, writtenId as asWrittenId, ID_CHARS, ID_PATTERN } from './ids.js';
 
 export { parse, type ParseOptions } from './parse.js';
 export { ReadOnlyDocError, isOf4, docVersion } from './readOnly.js';
 export type { DocVersion, ParsedBlock, TrailerSlot, VersionSource } from './trailingBlocks.js';
+export { createTagRegistry, nodeTags, readNodeTag, tagSummaries } from './tagPlugins.js';
+export type { TagDiagnostic, TagPlugin, TagRegistry } from './tagPlugins.js';
+export { defaultTagRegistry } from './defaultTags.js';
+export { readDataFields, type DataFields } from './dataBlock.js';
+export {
+  layoutPinBox,
+  nodePinBox,
+  nodePinout,
+  parsePinout,
+  pinAnchor,
+  pinAnchors,
+  pinBoxOptions,
+  pinBoxSvg,
+  pinoutDiagnostics,
+  pinoutPlugin,
+} from './pinout.js';
+export type { PinBoxLayout, PinBoxOptions, PinEdge, PinoutModel, PinSide, PinSpec, PinTarget, PlacedPin } from './pinout.js';
 export { serialize, portableCopy, cleanCopy } from './serialize.js';
 export { toggleFold, isCollapsed, setExpandLevel, type ExpandLevel, type SetExpandLevelOptions } from './fold.js';
 export { toHtml } from './toHtml.js';

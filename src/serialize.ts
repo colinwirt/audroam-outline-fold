@@ -8,7 +8,7 @@ import { markdownLinkSpans, parseHopTarget } from './captionRich.js';
 import { assertWritable } from './readOnly.js';
 import { ID_CHARS, ID_PATTERN } from './ids.js';
 import type { ParsedBlock } from './trailingBlocks.js';
-import type { OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
+import type { NodeTag, OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
 
 const DEFAULT_COLLAPSED = '(+)';
 
@@ -149,7 +149,20 @@ function formatTrailingSpans(
   if (node.img) parts.push(`<img:${node.img}>`);
   // The id goes back in the tag it was written with (`writtenIdTag`); a minted id is `<id:>`.
   if (node.writtenId) parts.push(spelledTag(kept?.id, `<${node.writtenIdTag === 'a' ? 'a' : 'id'}:${node.writtenId}>`));
+  // Plugin tags go back where they were read: `tail` tags after each, counted from the end.
+  const tags = node.tags ?? [];
+  for (let i = tags.length - 1; i >= 0; i--) {
+    const t = tags[i]!;
+    const at = Math.max(0, parts.length - Math.min(t.tail ?? 0, parts.length));
+    parts.splice(at, 0, pluginTagText(t));
+  }
   return parts.length ? ' ' + parts.join(' ') : '';
+}
+
+/** A plugin tag as written, or `<name:body>` when the spelling no longer holds the body. */
+function pluginTagText(t: NodeTag): string {
+  const m = t.source ? /^<\s*([a-z][a-z0-9-]*)\s*:\s*([^<>]*?)\s*>$/.exec(t.source) : null;
+  return m && m[1] === t.name && m[2] === t.body ? t.source! : `<${t.name}:${t.body}>`;
 }
 
 function serializeNode(
