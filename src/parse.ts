@@ -750,7 +750,8 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
       ) {
         indentToDepth.pop();
       }
-      if (w > indentToDepth[indentToDepth.length - 1]) {
+      // A line indented less than the first one starts a new base indent.
+      if (!indentToDepth.length || w > indentToDepth[indentToDepth.length - 1]) {
         indentToDepth.push(w);
       }
       depth = indentToDepth.length - 1;
