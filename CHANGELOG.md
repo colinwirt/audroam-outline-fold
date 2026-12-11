@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+Ids may contain `.`: `<id:W4.1>`, `<a:EES1.W4.1>`, `<r:3bus1.p1>`, `[pin](#id:3bus1.p1)`.
+
+- A written id, anchor or jump target is a letter or digit, then letters, digits, `_`, `-` or `.` (the of4 anchor rule, exported as `ID_CHARS` and `ID_PATTERN`). Before, a tag with a dot in its value was not read and stayed caption text.
+- The same rule applies to layout and payload keys, `cleanIds`, text merge, task chrome and Copy jump.
+- `:` is still not an id character. A region-scoped id is cut at its last colon, so `s:b7:3bus1.p1` is id `3bus1.p1` in region `s:b7`.
+- In free text, `#W4.` followed by a space still links to `W4`; `#W4.1` links to `W4.1`, not `W4`.
+- Ids without dots read and write as before.
+
 ## 0.7.17 — 2026-12-11
 
 A note with trailing blocks this package does not parse keeps them, a note that declares a format version (of4) opens read-only, and Tab in an open sealed zone no longer loses the caret.

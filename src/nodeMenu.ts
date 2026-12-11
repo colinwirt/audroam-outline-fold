@@ -12,10 +12,11 @@
  *   with `focus=<id>`. No safe URL: the item is hidden.
  * - Neither opens a window, so neither has a `↗` (M4). Labels only, no icons.
  */
+import { ID_PATTERN } from './ids.js';
 import type { OutlineNode } from './types.js';
 
 /** `<id:>` characters; a jump target must match (as in parse and serialize). */
-export const NODE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+export const NODE_ID_RE = ID_PATTERN;
 
 export const COPY_JUMP_LABEL = 'Copy jump';
 export const COPY_LINK_LABEL = 'Copy link';

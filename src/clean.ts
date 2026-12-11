@@ -1,11 +1,12 @@
 import { parse } from './parse.js';
+import { ID_CHARS } from './ids.js';
 import { peelTrailingSections } from './payloads.js';
 import type { OutlineNode } from './types.js';
 
 /** `<id:N>` or `<a:N>`, also spaced (`<id : N>`, `< a:N >`), like parse. */
-const ID_TAG = /[ \t]*<\s*(?:id|a)\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/g;
+const ID_TAG = new RegExp(`[ \\t]*<\\s*(?:id|a)\\s*:\\s*(${ID_CHARS})\\s*>`, 'g');
 /** `#id:x` hops and `<r:x>` jumps (also spaced), with the `<id:>` characters. */
-const HOP_REF = /#id:([A-Za-z0-9][A-Za-z0-9_-]*)|<\s*r\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/gi;
+const HOP_REF = new RegExp(`#id:(${ID_CHARS})|<\\s*r\\s*:\\s*(${ID_CHARS})\\s*>`, 'gi');
 /**
  * Tags the grammar reads, wherever a translation left them in a caption. Lenient like
  * parse: whitespace around the colon and just inside the brackets (`< kind : doc >`).

@@ -6,6 +6,7 @@
  */
 
 import { displayTags } from './tagSpelling.js';
+import { ID_PATTERN } from './ids.js';
 import { displayShortcodes } from './emoji/icons.js';
 
 function esc(s: string): string {
@@ -50,12 +51,12 @@ export function isAllowedCaptionUrl(
 
 /**
  * In-board hop: `#id:nodeId` only (reject bare #fragment without id:). The id uses
- * the `<id:>` characters (0.2.34; was `[A-Za-z0-9_.:-]+`, which no id can be).
+ * the `<id:>` characters, dots included (`#id:W4.1`).
  */
 export function parseHopTarget(url: string): string | null {
   const u = String(url).trim();
-  const m = /^#id:([A-Za-z0-9][A-Za-z0-9_-]*)$/.exec(u);
-  return m ? m[1] : null;
+  const m = /^#id:(.+)$/.exec(u);
+  return m && ID_PATTERN.test(m[1]!) ? m[1]! : null;
 }
 
 /** Note link: `#pnid:N` (digits), the markdown spelling of `<t:N>` (0.2.34). */

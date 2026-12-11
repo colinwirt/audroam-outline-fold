@@ -48,10 +48,13 @@ function walk(nodes: OutlineNode[] | undefined, fn: (n: OutlineNode) => void): v
 }
 
 const reEsc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-/** True when `text` links to `id`: `<r:id>`, `<r:region:id>`, `#id`. */
+/**
+ * True when `text` links to `id`: `<r:id>`, `<r:region:id>`, `#id`. A `.` after `#id` ends
+ * the id only when no id character follows it (`#W4.` ends a sentence, `#W4.1` is another id).
+ */
 export function linksTo(text: string, id: string): boolean {
   const e = reEsc(id);
-  return new RegExp(`<r:(?:[^>\\s]*:)?${e}>|#${e}(?![\\w-])`).test(text);
+  return new RegExp(`<r:(?:[^>\\s]*:)?${e}>|#${e}(?![\\w-]|\\.[\\w-])`).test(text);
 }
 
 /** Written ids a scope really owns, minus the region root mirror. */

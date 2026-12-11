@@ -46,7 +46,7 @@ describe('<r:x> jump tag', () => {
   });
 
   it('uses the <id:> characters: anything else stays caption text', () => {
-    for (const body of ['- Row <r:_x>\n', '- Row <r:a.b>\n', '- Row <r:a:b>\n', '- Row <r:>\n']) {
+    for (const body of ['- Row <r:_x>\n', '- Row <r:.b>\n', '- Row <r:a:b>\n', '- Row <r:>\n']) {
       expect(first(body).links).toBeUndefined();
       same(body);
     }
@@ -115,8 +115,9 @@ describe('markdown links', () => {
   it('#id: uses the <id:> characters (0.2.34)', () => {
     expect(parseHopTarget('#id:plants')).toBe('plants');
     expect(parseHopTarget('#id:a5-1_b')).toBe('a5-1_b');
-    for (const bad of ['#id:a.b', '#id:a:b', '#id:_a', '#id:-a', '#id:']) expect(parseHopTarget(bad)).toBeNull();
-    expect(first('- [A](#id:a.b)\n').links).toBeUndefined();
+    expect(parseHopTarget('#id:a.b')).toBe('a.b');
+    for (const bad of ['#id:.a', '#id:a:b', '#id:_a', '#id:-a', '#id:']) expect(parseHopTarget(bad)).toBeNull();
+    expect(first('- [A](#id:.b)\n').links).toBeUndefined();
   });
 
   it('links inside code are not read', () => {

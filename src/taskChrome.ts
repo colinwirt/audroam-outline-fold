@@ -6,6 +6,7 @@
  */
 
 import { captionVisibleText, captionWithoutLinks } from './captionRich.js';
+import { ID_CHARS } from './ids.js';
 import type { OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
 export type { TaskState } from './types.js';
 
@@ -54,7 +55,7 @@ const THREAD_TAG = /<\s*thread\s*:\s*([^>]*?[^\s>])\s*>/i;
 /** Result-row note link `<t:101>`, also `<t: 101>` / `< t : 101 >`. */
 const NOTE_LINK_TAG = /<\s*t\s*:\s*(\d+)\s*>/gi;
 /** Jump `<r:x>`, also `<r : x>` (0.2.34). Same id characters as `<id:>`. */
-const JUMP_TAG = /<\s*r\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*)\s*>/gi;
+const JUMP_TAG = new RegExp(`<\\s*r\\s*:\\s*(${ID_CHARS})\\s*>`, 'gi');
 
 export function parseLeadingTask(title: string): ParsedTask | null {
   const text = String(title);
@@ -78,7 +79,7 @@ export function parseLeadingTask(title: string): ParsedTask | null {
  * Collapses horizontal whitespace runs only (spaces/tabs), not newlines.
  */
 /** `<t:N>` or `<r:x>` typed in a caption (0.2.34), with the spaces around it. */
-const INLINE_LINK_TAG = /([ \t]*)<\s*(?:t\s*:\s*\d+|r\s*:\s*[A-Za-z0-9][A-Za-z0-9_-]*)\s*>([ \t]*)/gi;
+const INLINE_LINK_TAG = new RegExp(`([ \\t]*)<\\s*(?:t\\s*:\\s*\\d+|r\\s*:\\s*${ID_CHARS})\\s*>([ \\t]*)`, 'gi');
 const CODE_SPAN = /`[^`\n]+`/g;
 
 /**

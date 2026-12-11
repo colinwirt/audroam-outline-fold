@@ -3,6 +3,7 @@ import { headerKid, isLineSealAlg, isSealedBranchPayload } from './sealedState.j
 import { parseEncBody } from './sealed.js';
 import { parseAutoWidth } from './mapFit.js';
 import { blockVersion, findTailBlock, parsedBlockOf, type DocVersion, type TrailerSlot } from './trailingBlocks.js';
+import { ID_CHARS } from './ids.js';
 import type {
   NodeLayout,
   OutlineFrontmatter,
@@ -19,7 +20,10 @@ export type PayloadMap = Record<string, SealedPayload>;
 /** Layout trailer keyed by node id or, when the line has no id, by 1-based position. */
 export type LayoutMap = Record<string, NodeLayout>;
 
-const KEY_LINE = /^([A-Za-z0-9][A-Za-z0-9_-]*):\s*$/;
+const KEY_LINE = new RegExp(`^(${ID_CHARS}):\\s*$`);
+
+/** `id: <enc body>` on one line. */
+const PAYLOAD_COMPACT = new RegExp(`^(${ID_CHARS}):\\s*(.+)$`);
 
 /** Trim trailing whitespace, but keep the space on a last-line blank list item (`- `). */
 function trimTrailingOutline(body: string): string {
@@ -225,7 +229,7 @@ export function parsePayloadMap(block: string): PayloadMap {
       lastBlob = BLOB_KEYS.has(k) ? k : null;
       continue;
     }
-    const compact = raw.match(/^([A-Za-z0-9][A-Za-z0-9_-]*):\s*(.+)$/);
+    const compact = raw.match(PAYLOAD_COMPACT);
     if (compact) {
       flush();
       const sealed = parseEncBody(compact[2]!.trim());

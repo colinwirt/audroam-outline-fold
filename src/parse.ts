@@ -1,5 +1,5 @@
 import { findSealedOrphans, syncSealedLabels, isEncRef, KID_RE } from './sealedState.js';
-import { ID_TAG_NAMES, sessionKey, writtenId } from './ids.js';
+import { ID_CHARS, ID_TAG_NAMES, sessionKey, writtenId } from './ids.js';
 import { markParsePlaceKey, recordParsedLine, recordParsedLines } from './sessionIndex.js';
 
 /** `<enc:KEYID>` (of-seal-v2): the line names a key id only. */
@@ -55,7 +55,7 @@ const tagRe = (name: string, value: string, flags = 'i') =>
     span: new RegExp(`^<\\s*${name}\\s*:\\s*(${value})\\s*>\\s*`, flags),
     trailing: new RegExp(`\\s*<\\s*${name}\\s*:\\s*(${value})\\s*>\\s*$`, flags),
   });
-const ID_VALUE = '[A-Za-z0-9][A-Za-z0-9_-]*';
+const ID_VALUE = ID_CHARS;
 /** Free value (enc / action / thread): inner spaces allowed, edge spaces trimmed. */
 const FREE_VALUE = '[^>]*?[^\\s>]';
 

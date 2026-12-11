@@ -18,6 +18,14 @@ const SESSION_KEY_PREFIX = '__sid-';
  */
 export const ID_TAG_NAMES = 'id|a';
 
+/**
+ * A written id or jump target: a letter or digit, then letters, digits, `_`, `-` or `.`
+ * (`W4.1`, `EES1.W4.1`, `3bus1.p1`), the same rule as an of4 anchor. `:` is not an id
+ * character: it separates a region from the id (`s:b7:3bus1.p1`).
+ */
+export const ID_CHARS = '[A-Za-z0-9][A-Za-z0-9_.-]*';
+export const ID_PATTERN = new RegExp(`^${ID_CHARS}$`);
+
 /** True when `line` carries `id` as `<id:x>` or `<a:x>` (unspaced, as software writes it). */
 export function hasIdTag(line: string, id: string): boolean {
   return line.includes(`<id:${id}>`) || line.includes(`<a:${id}>`);

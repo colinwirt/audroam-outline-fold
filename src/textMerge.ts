@@ -17,6 +17,7 @@
  * typed block. A key that still names a line stays byte for byte.
  */
 import { parse } from './parse.js';
+import { ID_CHARS } from './ids.js';
 import { parsedLineOf } from './sessionIndex.js';
 import { BLOCK_HEADER } from './trailingBlocks.js';
 import type { OutlineNode } from './types.js';
@@ -32,7 +33,7 @@ const sealKey = (line: string): string => {
 const bulletBody = (line: string): string => key(line).replace(/^[-*+]\s+/, '');
 const ID_TAIL = /(?:\s+<(?:id|a):[^>\s]+>)+\s*$/;
 /** Mid-caption or glued `<id:N>` (e.g. `MITRE<id:5> https://…`) — serialiser moves it trailing. */
-const ID_ANY = /\s*<(?:id|a):[A-Za-z0-9][A-Za-z0-9_-]*>\s*/g;
+const ID_ANY = new RegExp(`\\s*<(?:id|a):${ID_CHARS}>\\s*`, 'g');
 /**
  * A plain line and the serialiser's bulleted form are one node (`done` and `- done`).
  * An `<id:>` only the source still has (a session id the serialiser omits) does not
@@ -56,7 +57,7 @@ const sameSourceLine = (x: string, y: string): boolean => {
   return !!cx && cx === cy;
 };
 
-const LINK_IN_TITLE = /\s*<\s*(?:t\s*:\s*\d+|r\s*:\s*[A-Za-z0-9][A-Za-z0-9_-]*)\s*>\s*/gi;
+const LINK_IN_TITLE = new RegExp(`\\s*<\\s*(?:t\\s*:\\s*\\d+|r\\s*:\\s*${ID_CHARS})\\s*>\\s*`, 'gi');
 const captionKey = (title: string): string =>
   title.replace(LINK_IN_TITLE, ' ').replace(/\s+/g, ' ').trim();
 
@@ -149,7 +150,7 @@ function match(
 
 const LAYOUT_FENCE = /^---\s*layout\s*---\s*$/i;
 const LAYOUT_END = /^---(?:\s*$|\s+\S)/;
-const NODE_KEY = /^([A-Za-z0-9][A-Za-z0-9_-]*):\s*$/;
+const NODE_KEY = new RegExp(`^(${ID_CHARS}):\\s*$`);
 
 /**
  * Ids and position keys that `attachLayouts` would apply. A position key is

@@ -169,7 +169,7 @@ export function parsePayloadEntriesRaw(
     const raw = lines[i]!;
     const lineNo = lineOffset + i;
     if (!raw.trim() || raw.trim().startsWith('#')) continue;
-    const top = raw.match(/^([A-Za-z][A-Za-z0-9_-]*):\s*$/);
+    const top = raw.match(/^([A-Za-z][A-Za-z0-9_.-]*):\s*$/);
     if (top) {
       flush();
       current = top[1]!;
@@ -181,7 +181,7 @@ export function parsePayloadEntriesRaw(
       fields[field[1]!.toLowerCase()] = unquote(field[2]!.trim());
       continue;
     }
-    const compact = raw.match(/^([A-Za-z][A-Za-z0-9_-]*):\s*(.+)$/);
+    const compact = raw.match(/^([A-Za-z][A-Za-z0-9_.-]*):\s*(.+)$/);
     if (compact) {
       flush();
       const body = compact[2]!.trim();

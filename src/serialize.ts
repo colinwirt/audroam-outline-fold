@@ -6,6 +6,7 @@ import { isSealedBranchPayload } from './sealedState.js';
 import { canonTag, spelledTag } from './tagSpelling.js';
 import { markdownLinkSpans, parseHopTarget } from './captionRich.js';
 import { assertWritable } from './readOnly.js';
+import { ID_CHARS, ID_PATTERN } from './ids.js';
 import type { ParsedBlock } from './trailingBlocks.js';
 import type { OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
 
@@ -32,9 +33,8 @@ function noteLinkTag(node: OutlineNode, id: string): string {
   return `<t:${id}>`;
 }
 
-const JUMP_ID = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 /** `<t:N>` / `<r:x>` as typed in a caption (spaced too), with the spaces around it. */
-const INLINE_LINK = /([ \t]*)<\s*(?:t\s*:\s*(\d+)|r\s*:\s*([A-Za-z0-9][A-Za-z0-9_-]*))\s*>([ \t]*)/gi;
+const INLINE_LINK = new RegExp(`([ \\t]*)<\\s*(?:t\\s*:\\s*(\\d+)|r\\s*:\\s*(${ID_CHARS}))\\s*>([ \\t]*)`, 'gi');
 const CODE_SPAN = /`[^`\n]+`/g;
 
 /** `text.replace(re, fn)` outside backtick code spans (a tag in code is text). */
@@ -101,7 +101,7 @@ function linkTags(node: OutlineNode, inline: { notes: Set<string>; jumps: Set<st
       wrote.add(l.target);
       // `noteLinkTags` holds the spelling (parse fills it from the same tag).
       out.push(noteLinkTag(node, l.target));
-    } else if (JUMP_ID.test(l.target) && !jumped.has(l.target)) {
+    } else if (ID_PATTERN.test(l.target) && !jumped.has(l.target)) {
       jumped.add(l.target);
       out.push(spelledTag(l.source, `<r:${l.target}>`));
     }
