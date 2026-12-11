@@ -18,6 +18,8 @@ import { resolveMapRef, type MapNodeRef } from './mapRef.js';
 import type { TaskState } from './types.js';
 import { createIdAllocator, type IdDiagnostic, type IdScope } from './idAllocator.js';
 import { serialize } from './serialize.js';
+import { ReadOnlyDocError } from './readOnly.js';
+import type { DocVersion } from './trailingBlocks.js';
 import { mergeKeeping, syncPubLines } from './textMerge.js';
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import { createSessionIndex, type SessionIndex } from './sessionIndex.js';
@@ -72,7 +74,9 @@ type Events = {
   /** 0.4.9: a duplicate id was renumbered or flagged (bug C). */
   ids: IdDiagnostic;
   /** 0.5.15: a Map edit was refused: its row could not be found for certain in the text. */
-  refused: { action: 'tick'; id: string; reason: 'not-found' | 'title-mismatch'; title?: string };
+  refused:
+    | { action: 'tick'; id: string; reason: 'not-found' | 'title-mismatch'; title?: string }
+    | { action: 'edit'; reason: 'read-only'; version: string };
 };
 
 export interface Timers {
@@ -113,6 +117,10 @@ export interface OutlineDocHandle {
   /** Replace the text. `source: 'load'` resets the clean baseline and locks open zones. */
   setText(text: string, o?: { source?: TextSource; reason?: SaveReason }): void;
   readonly rev: number;
+  /** True when the note was loaded as a versioned (of4) document: it is shown, never edited or saved. */
+  readonly readOnly: boolean;
+  /** The version marker the note was loaded with; null for an of-3 note. */
+  readonly of4: DocVersion | null;
   serialise(): Promise<{ text: string; rev: number }>;
   saved(rev: number): void;
   failed(rev: number, err?: unknown): void;
@@ -213,6 +221,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
   const parseText = o.parseText ?? ((t: string) => parse(t));
   const serializeRoot = o.serializeRoot ?? ((r: OutlineFoldDoc) => serialize(r));
   let text = String(o.text ?? '');
+  let loaded: DocVersion | null = null;
   let rev = 0;
   let savedRev = 0;
   let inflight: number | null = null;
@@ -236,6 +245,16 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
   };
 
   const index = createSessionIndex();
+  const versionOf = (t: string): DocVersion | null => {
+    try { return parseText(t).of4 ?? null; } catch { return null; }
+  };
+  loaded = versionOf(text);
+  /** An edit to a read-only note is refused and reported; the text is not touched. */
+  const refuseEdit = (): boolean => {
+    if (!loaded) return false;
+    emit('refused', { action: 'edit', reason: 'read-only', version: loaded.version });
+    return true;
+  };
   const pinned = new Map<RegionId, OutlineNode>();
   const rootNow = (): OutlineFoldDoc => {
     if (parsedText !== text || !parsed) {
@@ -320,6 +339,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
     // 0.4.15: a refused serialise (e.g. the strict sealed-save guard on a re-captioned sealed
     // line) is a reported save failure, never a throw into the caller (Map click, zone save).
     // The text stays as the user left it.
+    if (loaded) { lastError = new ReadOnlyDocError(loaded.version); emitStatus(); return false; }
     try { next = serializeRoot(root, text); } catch (err) { lastError = err; emitStatus(); return false; }
     if (next === text) return false;
     // 0.4.11 (bugs D/E): replace only the lines the root change touched; the user's empty
@@ -436,10 +456,14 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
     mintId: () => ids.mint(scopes()),
     idsInUse: () => ids.inUse(scopes()),
     get rev() { return rev; },
+    get readOnly() { return loaded !== null; },
+    get of4() { return loaded; },
     setText(next, opt = {}) {
       const value = next == null ? '' : String(next);
       const source = opt.source ?? 'host';
+      if (source !== 'load' && refuseEdit()) return;
       if (source === 'load') {
+        loaded = versionOf(value);
         void sessions.lock('all', 'close');
         pinned.clear();
         pendingSeal.clear();
@@ -463,6 +487,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       checkIds();
     },
     async serialise() {
+      if (loaded) throw new ReadOnlyDocError(loaded.version);
       const problems = zoneProbe?.() ?? [];
       if (problems.length) throw new SealedStateError('A sealed branch is open but not shown in Text.', problems);
       const bad: RegionId[] = [];
@@ -559,6 +584,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       return true;
     },
     toggleRegionTask(id, to) {
+      if (refuseEdit()) return false;
       const n = handle.regionNode(id);
       if (!n) return false;
       const from = n.task ?? null;
@@ -571,6 +597,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       return true;
     },
     toggleTask(id, ref, to) {
+      if (refuseEdit()) return null;
       const raw = handle.getText();
       const key = String(id);
       // 0.5.15: resolve the row for certain against the whole text: written <id:N> or __sid-N
@@ -592,6 +619,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       return { from: r.from, to: r.to };
     },
     toggleFold(id) {
+      if (refuseEdit()) return null;
       const current = rootNow();
       const node = findBySessionKey(current.nodes, sessionKeyFromAttribute(id));
       if (!node?.children?.length) return null;
@@ -606,6 +634,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       return { collapsed };
     },
     setFoldLevel(level, under) {
+      if (refuseEdit()) return false;
       const current = rootNow();
       let underKey: SessionKey | undefined;
       if (under) {
@@ -645,6 +674,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
         onRegionMore: (region, rect) => onMore?.(branchOf(region), rect),
         onRegionTaskToggle: (id, to) => handle.toggleRegionTask(id, to),
         onRegionWidth: (id, w, wAuto) => {
+          if (refuseEdit()) return;
           const n = handle.regionNode(id);
           if (!n) return;
           if (w == null) {
@@ -685,6 +715,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       await sessions.save(region);
     },
     async removeSeal(branchId, passphrase) {
+      if (loaded) throw new ReadOnlyDocError(loaded.version);
       rootNow();
       const region = sessions.regionFor(String(branchId));
       await sessions.removeSeal(region, passphrase);
@@ -693,6 +724,7 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       return !find(rootNow().nodes, String(branchId))?.sealed;
     },
     async sealNode(node, kid, view) {
+      if (loaded && !view) throw new ReadOnlyDocError(loaded.version);
       const target = view ?? rootNow();
       await sealBranch(target, node, kid, ctx, { cipher: (o.sealCipher ?? 'a256gcm') as 'a256gcm' });
       if (!view) { rev++; writeRoot('seal'); schedule('seal'); emitStatus(); }

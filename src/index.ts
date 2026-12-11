@@ -16,6 +16,8 @@ export type { SessionKey, WrittenId } from './ids.js';
 export { sessionKey, sessionKeyFromAttribute, writtenId as asWrittenId } from './ids.js';
 
 export { parse, type ParseOptions } from './parse.js';
+export { ReadOnlyDocError, isOf4, docVersion } from './readOnly.js';
+export type { DocVersion, ParsedBlock, TrailerSlot, VersionSource } from './trailingBlocks.js';
 export { serialize, portableCopy, cleanCopy } from './serialize.js';
 export { toggleFold, isCollapsed, setExpandLevel, type ExpandLevel, type SetExpandLevelOptions } from './fold.js';
 export { toHtml } from './toHtml.js';

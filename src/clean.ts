@@ -64,6 +64,7 @@ function leadingFmEnd(lines: string[]): number {
 export function cleanIds(text: string): CleanIdsResult {
   const raw = String(text ?? '');
   const peeled = peelTrailingSections(raw);
+  if (parse(raw).of4) return { text: raw, removed: [], kept: [] };
   const outline = raw.slice(0, peeled.outline.length);
   const tail = raw.slice(peeled.outline.length);
   const lines = outline.split('\n');

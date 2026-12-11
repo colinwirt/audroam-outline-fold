@@ -191,6 +191,7 @@ import { openColourPalette, type ColourPaletteHandle } from './colourPalette.js'
 import { recentColours, rememberColour } from './colourRecent.js';
 import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } from './task.js';
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
+import { carryTrailer } from './trailingBlocks.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -5732,6 +5733,7 @@ export function createMapView(
       ...(doc.keyring ? { keyring: doc.keyring } : {}),
       ...(doc.assets ? { assets: doc.assets } : {}),
       ...(doc.sealedOrphans ? { sealedOrphans: { ...doc.sealedOrphans } } : {}),
+      ...carryTrailer(doc),
     };
     patchNodeTitle(nextDoc.nodes, id, nextTitle);
     const nextNode = findNode(nextDoc.nodes, id)!;
@@ -5810,6 +5812,7 @@ export function createMapView(
       ...(doc.keyring ? { keyring: doc.keyring } : {}),
       ...(doc.assets ? { assets: doc.assets } : {}),
       ...(doc.sealedOrphans ? { sealedOrphans: { ...doc.sealedOrphans } } : {}),
+      ...carryTrailer(doc),
     };
     patchNodeTitle(nextDoc.nodes, id, nextTitle);
     const nextNode = findNode(nextDoc.nodes, id)!;

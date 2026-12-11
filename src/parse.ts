@@ -19,6 +19,7 @@ import { parseLeadingIcon } from './emoji/icons.js';
 import { canonTag } from './tagSpelling.js';
 import { NODE_COLOURS, COLOUR_ALIASES, resolveColour } from './nodeColour.js';
 import { markdownLinkSpans, parseHopTarget, parseNoteTarget } from './captionRich.js';
+import { scanVersion, type DocVersion } from './trailingBlocks.js';
 import type {
   NodeLink,
   NodeFlag,
@@ -121,13 +122,15 @@ const LINK_TRAILING = new RegExp(`\\s*<\\s*(?:t\\s*:\\s*\\d+|r\\s*:\\s*${ID_VALU
 function parseFrontmatter(text: string): {
   fm: OutlineFrontmatter;
   body: string;
+  version: string | null;
 } {
   const fm: OutlineFrontmatter = {};
   const m = text.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n?/);
-  if (!m) return { fm, body: text };
+  if (!m) return { fm, body: text, version: null };
 
   const block = m[1];
   const body = text.slice(m[0].length);
+  const version = scanVersion(block);
 
   for (const rawLine of block.split(/\r?\n/)) {
     const line = rawLine.trim();
@@ -158,7 +161,7 @@ function parseFrontmatter(text: string): {
     }
   }
 
-  return { fm, body };
+  return { fm, body, version };
 }
 
 const URI_KEYS: Record<string, 'noteUri' | 'noteMapUri' | 'noteDetailsUri'> = {
@@ -710,6 +713,9 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
   const head = parseFrontmatter(text);
   const peeled = peelTrailingSections(head.body);
   const fm = mergeFrontmatter(head.fm, peeled.trailingFm);
+  const of4: DocVersion | null = head.version
+    ? { version: head.version, source: 'frontmatter' }
+    : peeled.version;
   const body = peeled.outline;
   const collapsedMarker = fm.collapsedMarker ?? DEFAULT_COLLAPSED;
   const expandedMarker = fm.expandedMarker;
@@ -836,6 +842,8 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
     ...(peeled.keyring.length ? { keyring: peeled.keyring } : {}),
     ...(peeled.assets.length ? { assets: peeled.assets } : {}),
     ...(orphans ? { sealedOrphans: orphans } : {}),
+    ...(peeled.trailer.length ? { trailer: peeled.trailer } : {}),
+    ...(of4 ? { of4 } : {}),
   };
 }
 

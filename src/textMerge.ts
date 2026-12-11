@@ -18,6 +18,7 @@
  */
 import { parse } from './parse.js';
 import { parsedLineOf } from './sessionIndex.js';
+import { BLOCK_HEADER } from './trailingBlocks.js';
 import type { OutlineNode } from './types.js';
 
 const key = (line: string): string => line.replace(/\s+/g, ' ').trim();
@@ -289,7 +290,6 @@ export function mergeKeeping(prev: string, normPrev: string, next: string): stri
 }
 
 const LAYOUT_KEY = /^(?:fold[-+]\s*:|collapsedMarker\s*:|expandedMarker\s*:)/;
-const TRAILER_FENCE = /^---\s*(?:payloads|sealed|enc|keyring|keys|layout|assets)\s*---$/i;
 
 /**
  * When prev has no layout trailer and next adds or updates one, the line-by-line
@@ -298,14 +298,14 @@ const TRAILER_FENCE = /^---\s*(?:payloads|sealed|enc|keyring|keys|layout|assets)
  */
 function reattachTrailers(merged: string, next: string): string {
   const lines = merged.split('\n');
-  const fenceAt = lines.findIndex((l) => TRAILER_FENCE.test(l));
+  const fenceAt = lines.findIndex((l) => BLOCK_HEADER.test(l));
   const bodyEnd = fenceAt >= 0 ? fenceAt : lines.length;
   const body = lines.slice(0, bodyEnd);
   const cleaned = body.filter((l) => !LAYOUT_KEY.test(l));
   if (cleaned.length === body.length) return merged;
   while (cleaned.length && !cleaned[cleaned.length - 1]!.trim()) cleaned.pop();
   const nextLines = next.split('\n');
-  const nextFence = nextLines.findIndex((l) => TRAILER_FENCE.test(l));
+  const nextFence = nextLines.findIndex((l) => BLOCK_HEADER.test(l));
   if (nextFence < 0) {
     if (fenceAt >= 0) {
       cleaned.push('');

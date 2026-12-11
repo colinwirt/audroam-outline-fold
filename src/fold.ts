@@ -1,4 +1,5 @@
 import type { SessionKey } from './ids.js';
+import { carryTrailer } from './trailingBlocks.js';
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 
 function cloneDoc(doc: OutlineFoldDoc): OutlineFoldDoc {
@@ -10,6 +11,7 @@ function cloneDoc(doc: OutlineFoldDoc): OutlineFoldDoc {
     ...(doc.keyring ? { keyring: doc.keyring } : {}),
     ...(doc.assets ? { assets: doc.assets } : {}),
     ...(doc.sealedOrphans ? { sealedOrphans: { ...doc.sealedOrphans } } : {}),
+    ...carryTrailer(doc),
   };
 }
 

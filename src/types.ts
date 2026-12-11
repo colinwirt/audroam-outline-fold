@@ -295,6 +295,13 @@ export interface OutlineFoldDoc {
   assets?: import('./thumbnails.js').AssetEntry[];
   /** Sealed-branch payloads whose node id vanished from the text (kept; save refuses). */
   sealedOrphans?: Record<string, SealedPayload>;
+  /**
+   * Trailing blocks in the order they were read. Blocks this package does not parse are
+   * carried here as written, and serialize writes them back unchanged.
+   */
+  trailer?: import('./trailingBlocks.js').TrailerSlot[];
+  /** Set when the text declares a format version (of4). Such a document is read-only. */
+  of4?: import('./trailingBlocks.js').DocVersion;
 }
 
 /** Host-supplied hooks — package does not implement MFA/crypto. */

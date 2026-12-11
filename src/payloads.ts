@@ -2,6 +2,7 @@ import { parseAssetsBlock, type AssetEntry } from './thumbnails.js';
 import { headerKid, isLineSealAlg, isSealedBranchPayload } from './sealedState.js';
 import { parseEncBody } from './sealed.js';
 import { parseAutoWidth } from './mapFit.js';
+import { blockVersion, findTailBlock, parsedBlockOf, type DocVersion, type TrailerSlot } from './trailingBlocks.js';
 import type {
   NodeLayout,
   OutlineFrontmatter,
@@ -10,9 +11,6 @@ import type {
   SealKeyEntry,
   SealKeyringEntry,
 } from './types.js';
-
-/** Fence labels accepted for the trailer payload map (case-insensitive). */
-const PAYLOAD_FENCES = new Set(['payloads', 'sealed', 'enc']);
 
 const DEFAULT_COLLAPSED = '(+)';
 
@@ -34,11 +32,12 @@ function trimTrailingOutline(body: string): string {
 }
 
 /**
- * Peel trailing `--- payloads ---` / `--- sealed ---` / `--- enc ---` … `---`,
- * trailing `--- layout ---` … `---`, and trailing YAML `---` … `---` from the
- * outline body (tail first). Leading frontmatter is handled separately.
- * Document keys inside the layout block (`fold-`, `fold+`, markers, `fontSize`)
- * win over an earlier trailing YAML block.
+ * Peel the trailing blocks from the outline body, last block first. Each is a
+ * `--- name ---` … `---` section or an unnamed `---` … `---` YAML block. Blocks this
+ * package parses (`payloads` / `sealed` / `enc`, `keyring`, `keys`, `assets`, `layout`, and
+ * the unnamed block) are read into their fields; any other block is kept as written in
+ * `trailer`. Leading frontmatter is handled separately. Document keys inside the layout
+ * block (`fold-`, `fold+`, markers, `fontSize`) win over an earlier trailing YAML block.
  */
 export function peelTrailingSections(body: string): {
   outline: string;
@@ -48,6 +47,8 @@ export function peelTrailingSections(body: string): {
   keys: SealKeyEntry[];
   keyring: SealKeyringEntry[];
   assets: AssetEntry[];
+  trailer: TrailerSlot[];
+  version: DocVersion | null;
 } {
   let rest = trimTrailingOutline(body);
   const trailingFm: OutlineFrontmatter = {};
@@ -57,88 +58,37 @@ export function peelTrailingSections(body: string): {
   let keys: SealKeyEntry[] = [];
   let keyring: SealKeyringEntry[] = [];
   let assets: AssetEntry[] = [];
+  let version: DocVersion | null = null;
+  const slots: TrailerSlot[] = [];
 
-  const takeLayout = (inner: string) => {
-    const parsed = parseLayoutBlock(inner);
-    layouts = { ...layouts, ...parsed.layouts };
-    // The loop peels the tail-most block first. That block wins.
-    if (!layoutFm) layoutFm = parsed.frontmatter;
-  };
-
-  let peeled = true;
-  while (peeled) {
-    peeled = false;
-
-    const lay = rest.match(/\n---\s*layout\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i);
-    if (lay) {
-      takeLayout(lay[1]!);
-      rest = trimTrailingOutline(rest.slice(0, lay.index));
-      peeled = true;
-      continue;
+  for (let blk = findTailBlock(rest); blk; blk = findTailBlock(rest)) {
+    const parsed = blk.name === null ? null : parsedBlockOf(blk.name);
+    // The block nearest the top of the note is the one a reader sees first.
+    version = blockVersion(blk.name, blk.inner) ?? version;
+    if (blk.name === null) {
+      Object.assign(trailingFm, parseFmBlock(blk.inner));
+    } else if (parsed === 'layout') {
+      const lay = parseLayoutBlock(blk.inner);
+      layouts = { ...layouts, ...lay.layouts };
+      // The tail-most block wins.
+      if (!layoutFm) layoutFm = lay.frontmatter;
+      slots.push({ block: 'layout' });
+    } else if (parsed === 'assets') {
+      assets = [...parseAssetsBlock(blk.inner), ...assets];
+      slots.push({ block: 'assets' });
+    } else if (parsed === 'keyring') {
+      keyring = [...parseKeyringBlock(blk.inner), ...keyring];
+      slots.push({ block: 'keyring' });
+    } else if (parsed === 'keys') {
+      keys = [...parseKeysBlock(blk.inner), ...keys];
+      slots.push({ block: 'keys' });
+    } else if (parsed === 'payloads') {
+      payloads = { ...payloads, ...parsePayloadMap(blk.inner) };
+      slots.push({ block: 'payloads' });
+    } else {
+      slots.push({ block: 'raw', name: blk.name, text: blk.text });
     }
-
-    const layBol = rest.match(/^---\s*layout\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i);
-    if (layBol) {
-      takeLayout(layBol[1]!);
-      rest = '';
-      peeled = true;
-      continue;
-    }
-
-    const assetBlk = rest.match(/(?:^|\n)---\s*assets\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i);
-    if (assetBlk) {
-      assets = [...parseAssetsBlock(assetBlk[1]!), ...assets];
-      rest = trimTrailingOutline(rest.slice(0, assetBlk.index));
-      peeled = true;
-      continue;
-    }
-
-    const ringBlk = rest.match(/(?:^|\n)---\s*keyring\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i);
-    if (ringBlk) {
-      keyring = [...parseKeyringBlock(ringBlk[1]!), ...keyring];
-      rest = trimTrailingOutline(rest.slice(0, ringBlk.index));
-      peeled = true;
-      continue;
-    }
-
-    const keyBlk = rest.match(/(?:^|\n)---\s*keys\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i);
-    if (keyBlk) {
-      keys = [...parseKeysBlock(keyBlk[1]!), ...keys];
-      rest = trimTrailingOutline(rest.slice(0, keyBlk.index));
-      peeled = true;
-      continue;
-    }
-
-    const pay = rest.match(
-      /\n---\s*(payloads|sealed|enc)\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i,
-    );
-    if (pay) {
-      const label = pay[1]!.toLowerCase();
-      if (PAYLOAD_FENCES.has(label)) {
-        payloads = { ...payloads, ...parsePayloadMap(pay[2]!) };
-        rest = trimTrailingOutline(rest.slice(0, pay.index));
-        peeled = true;
-        continue;
-      }
-    }
-
-    const payBol = rest.match(
-      /^---\s*(payloads|sealed|enc)\s*---\r?\n([\s\S]*?)\r?\n---\s*$/i,
-    );
-    if (payBol && PAYLOAD_FENCES.has(payBol[1]!.toLowerCase())) {
-      payloads = { ...payloads, ...parsePayloadMap(payBol[2]!) };
-      rest = '';
-      peeled = true;
-      continue;
-    }
-
-    const fm = rest.match(/\n---\r?\n([\s\S]*?)\r?\n---\s*$/);
-    if (fm) {
-      Object.assign(trailingFm, parseFmBlock(fm[1]!));
-      rest = trimTrailingOutline(rest.slice(0, fm.index));
-      peeled = true;
-      continue;
-    }
+    rest = trimTrailingOutline(blk.before);
   }
 
   return {
@@ -149,6 +99,8 @@ export function peelTrailingSections(body: string): {
     keys,
     keyring,
     assets,
+    trailer: slots.reverse(),
+    version,
   };
 }
 

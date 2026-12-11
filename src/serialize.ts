@@ -5,6 +5,8 @@ import { collectLayouts, collectPayloads, formatLayoutBlock, formatPayloadsBlock
 import { isSealedBranchPayload } from './sealedState.js';
 import { canonTag, spelledTag } from './tagSpelling.js';
 import { markdownLinkSpans, parseHopTarget } from './captionRich.js';
+import { assertWritable } from './readOnly.js';
+import type { ParsedBlock } from './trailingBlocks.js';
 import type { OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
 
 const DEFAULT_COLLAPSED = '(+)';
@@ -250,6 +252,7 @@ export function cleanCopy(doc: OutlineFoldDoc): string {
  * follow. portableCopy and cleanCopy use this same walk.
  */
 export function serialize(doc: OutlineFoldDoc): string {
+  assertWritable(doc);
   // Fail closed before anything is written (see sealedState.assertSealedSafe).
   syncSealedLabels(doc.nodes); // caption -> public label (0.4.17)
   assertSealedSafe(doc);
@@ -257,27 +260,37 @@ export function serialize(doc: OutlineFoldDoc): string {
   linkJumpTargets(doc);
   const lines: string[] = [];
   for (const n of doc.nodes) serializeNode(n, doc, lines);
-  const payloads = collectPayloads(doc.nodes);
-  const block = formatPayloadsBlock(payloads);
-  if (block) {
+  const blocks: Partial<Record<ParsedBlock, string>> = {
+    payloads: formatPayloadsBlock(collectPayloads(doc.nodes)),
+    keyring: formatKeyringBlock(doc.keyring),
+    keys: formatKeysBlock(doc.keys),
+    assets: formatAssetsBlock(doc.assets),
+    layout: layoutBlockText(doc),
+  };
+  // Trailing blocks keep the order they were read in; a block the document has gained
+  // follows in the usual order. Raw blocks are written exactly as read.
+  const written = new Set<ParsedBlock>();
+  const put = (text: string | undefined) => {
+    if (!text) return;
     if (lines.length) lines.push('');
-    lines.push(block);
+    lines.push(text);
+  };
+  for (const slot of doc.trailer ?? []) {
+    if (slot.block === 'raw') put(slot.text);
+    else if (!written.has(slot.block)) {
+      written.add(slot.block);
+      put(blocks[slot.block]);
+    }
   }
-  const ringBlock = formatKeyringBlock(doc.keyring);
-  if (ringBlock) {
-    if (lines.length) lines.push('');
-    lines.push(ringBlock);
-  }
-  const keyBlock = formatKeysBlock(doc.keys);
-  if (keyBlock) {
-    if (lines.length) lines.push('');
-    lines.push(keyBlock);
-  }
-  const assetsBlock = formatAssetsBlock(doc.assets);
-  if (assetsBlock) {
-    if (lines.length) lines.push('');
-    lines.push(assetsBlock);
-  }
+  for (const kind of BLOCK_ORDER) if (!written.has(kind)) put(blocks[kind]);
+  lines.push('');
+  return lines.join('\n');
+}
+
+const BLOCK_ORDER: ParsedBlock[] = ['payloads', 'keyring', 'keys', 'assets', 'layout'];
+
+/** The `--- layout ---` block for the document, or '' when it holds only defaults. */
+function layoutBlockText(doc: OutlineFoldDoc): string {
   // Document keys live in the layout trailer so a pilot_note summary is the
   // first outline line, not a leading `---` fence.
   const layouts = collectLayouts(doc.nodes);
@@ -294,7 +307,8 @@ export function serialize(doc: OutlineFoldDoc): string {
     !fm?.noteUri &&
     !fm?.noteMapUri &&
     !fm?.noteDetailsUri;
-  const layoutBlock = onlyDefaults ? '' : formatLayoutBlock(layouts, {
+  if (onlyDefaults) return '';
+  return formatLayoutBlock(layouts, {
     collapsedMarker: fm?.collapsedMarker ?? DEFAULT_COLLAPSED,
     expandedMarker: fm?.expandedMarker,
     fontSize: fm?.fontSize,
@@ -305,12 +319,6 @@ export function serialize(doc: OutlineFoldDoc): string {
     noteMapUri: fm?.noteMapUri,
     noteDetailsUri: fm?.noteDetailsUri,
   });
-  if (layoutBlock) {
-    if (lines.length) lines.push('');
-    lines.push(layoutBlock);
-  }
-  lines.push('');
-  return lines.join('\n');
 }
 
 /** 0.5.22: the leading icon to write inline (a layout icon lives in the layout block). */
