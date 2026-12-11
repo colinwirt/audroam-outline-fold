@@ -9,6 +9,7 @@ import { shouldFireAction, toggleTask } from './task.js';
 import { stripLinkTags } from './taskChrome.js';
 import type { OutlineFoldDoc, OutlineNode, TaskToggleEvent } from './types.js';
 import { renderLinkPreview } from './linkPop.js';
+import { pinAnchors } from './pinout.js';
 
 /** Live-region copy for expand-level keys (pure; unit-tested). */
 export function expandLevelAnnouncement(
@@ -448,8 +449,11 @@ export function attachOutlineTree(
   };
 
   /** Unfold the ancestors of `id`, focus its row and scroll it into view. */
-  const followHop = (id: string, link: HTMLElement) => {
+  const followHop = (target: string, link: HTMLElement) => {
     let doc = opts.getDoc();
+    // A pin anchor (`owner.pin`) lands on the line that owns the pin.
+    const pinOwner = target && !findNodeById(doc.nodes, target) ? pinAnchors(doc).get(target)?.owner : undefined;
+    const id = pinOwner?.writtenId ?? target;
     const node = id ? findNodeById(doc.nodes, id) : null;
     if (!node) return;
     const fromId = link.closest('[role="treeitem"]')?.getAttribute('data-id') ?? null;

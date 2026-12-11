@@ -192,6 +192,7 @@ import { recentColours, rememberColour } from './colourRecent.js';
 import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } from './task.js';
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
+import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -361,6 +362,8 @@ export interface PillSizeOptions {
   thumb?: ThumbSpec | null;
   /** Whole caption is code (`<font:code>` / `<style:code>`, or inherited). */
   code?: boolean;
+  /** A `<p:>` pin box drawn under the caption, inside the pill. */
+  pinBox?: PinBoxLayout | null;
 }
 
 export interface ThumbSpec {
@@ -373,6 +376,8 @@ export interface ThumbSpec {
 export interface PillSize {
   /** 0.5.21: drawn thumbnail box (image width/height, crop when the 1.25× cap applies). */
   thumb?: { w: number; h: number; crop: boolean; src: string | null; alt?: string };
+  /** The pin box under the caption; `h` includes it. */
+  pinBox?: PinBoxLayout;
   w: number;
   h: number;
   textW: number;
@@ -858,6 +863,11 @@ function walkNodes(
   }
 }
 
+/** A jump's node: a written id or session key, else the owner of a derived pin anchor. */
+function findJumpTarget(nodes: OutlineNode[], id: string): OutlineNode | null {
+  return findNode(nodes, id) ?? pinAnchors({ nodes }).get(id)?.owner ?? null;
+}
+
 function findNode(nodes: OutlineNode[], id: string): OutlineNode | null {
   for (const n of nodes) {
     if (n.sessionKey === id || n.writtenId === id) return n;
@@ -1220,12 +1230,27 @@ export function pillSize(label: string, opts: PillSizeOptions = {}): PillSize {
     semibold: opts.semibold,
     code: opts.code,
   });
-  if (thumb) {
-    // T5: the image fills the box (minus the fold slot) with an 8px inset; T6 cap.
-    const box = thumbBox(measured.w - measured.foldSlot - THUMB_INSET * 2, thumb.natW, thumb.natH);
-    return { ...measured, h: measured.h + box.h + THUMB_INSET, thumb: { ...box, src: thumb.src, alt: thumb.alt } };
-  }
-  return measured;
+  const sized: PillSize = thumb ? withThumb(measured, thumb) : measured;
+  return opts.pinBox ? withPinBox(sized, opts.pinBox) : sized;
+}
+
+function withThumb(measured: PillSize, thumb: ThumbSpec): PillSize {
+  // T5: the image fills the box (minus the fold slot) with an 8px inset; T6 cap.
+  const box = thumbBox(measured.w - measured.foldSlot - THUMB_INSET * 2, thumb.natW, thumb.natH);
+  return { ...measured, h: measured.h + box.h + THUMB_INSET, thumb: { ...box, src: thumb.src, alt: thumb.alt } };
+}
+
+/** Inset of a pin box from the pill edges. */
+export const PIN_BOX_PAD = 10;
+
+/** The pill grows to hold the pin box under the caption. */
+function withPinBox(measured: PillSize, pinBox: PinBoxLayout): PillSize {
+  return {
+    ...measured,
+    w: Math.max(measured.w, pinBox.w + PIN_BOX_PAD * 2 + measured.foldSlot),
+    h: measured.h + pinBox.h + PIN_BOX_PAD,
+    pinBox,
+  };
 }
 
 function nodePillOpts(
@@ -1291,14 +1316,15 @@ function timeLeafPaintOpts(
  * Chips after the caption (0.2.34): thread pill, `#N` notes (`<t:N>`, then
  * caption `[label](#pnid:N)`), `<r:x>` jumps labelled with the target's caption.
  */
-function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false): MapChipSpec & { thumb?: ThumbSpec } {
+function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false): MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } {
   const notes = resolveNoteLinks(n);
   // A code caption is literal: links written in it stay text, not chips.
   if (!code) for (const l of captionLinks(n.title || '')) if (l.pnid && !notes.includes(l.pnid)) notes.push(l.pnid);
   const jumps = resolveJumps(n).map((id) => ({ id, label: jumpChipLabel(doc, id) }));
   // `<r:REGION:N>` chips: the click goes through setFocus → revealScoped.
   if (!code) for (const id of captionRegionRefs(n.title || '')) jumps.push({ id, label: jumpChipLabel(null, id) });
-  const out: MapChipSpec & { thumb?: ThumbSpec } = { thread: !!resolveThread(n), noteLinks: notes, jumps };
+  const out: MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } = { thread: !!resolveThread(n), noteLinks: notes, jumps };
+  if (n.tags && doc && !timeLeafKind(n)) out.pinBox = nodePinBox(n, doc);
   if (n.img && !timeLeafKind(n)) {
     const a = doc?.assets?.find((e) => e.key === n.img);
     out.thumb = { src: safeAssetSrc(a?.src), natW: a?.w, natH: a?.h, alt: a?.alt };
@@ -2512,6 +2538,9 @@ export function createMapView(
    * Hop or `<r:x>` jump (0.2.34): select `target`, unfolding any folded
    * ancestor so it shows, and let the camera follow. False when it is not here.
    */
+  /** The pin a jump last landed on (`owner.pin`), drawn highlighted. */
+  let pinHot: string | null = null;
+
   /** A scoped id inside a drawn region (or the region itself): `<r:>` targets it via setFocus. */
   function isRegionTarget(t: string): boolean {
     return !!t && regionHosts().some((h) => t === h.id || t.startsWith(h.id + ':') || t.startsWith(h.id + '/'));
@@ -2519,8 +2548,12 @@ export function createMapView(
 
   function jumpTo(target: string, from: string): boolean {
     let doc = getDoc();
-    const node = target ? findNode(doc.nodes, target) : null;
+    const direct = target ? findNode(doc.nodes, target) : null;
+    const pin = direct || !target ? null : pinAnchors(doc).get(target) ?? null;
+    const node = direct ?? pin?.owner ?? null;
     if (!node) return false;
+    pinHot = pin ? target : null;
+    const focusTarget = pin ? pin.owner.writtenId! : target;
     const path: OutlineNode[] = [];
     const walk = (list: OutlineNode[]): boolean => {
       for (const n of list) {
@@ -2547,11 +2580,11 @@ export function createMapView(
       }
       if (unfolded) setDoc(doc);
     }
-    setFocusId(target);
+    setFocusId(focusTarget);
     focusMapForKeys();
     userCamGesture = false;
     pendingFollow = { kind: 'focus' };
-    onHop?.({ id: toRef(target), from: toRef(from), node });
+    onHop?.({ id: toRef(focusTarget), from: toRef(from), node });
     onChange?.();
     return true;
   }
@@ -5268,6 +5301,7 @@ export function createMapView(
       maxLines: pos?.maxLines,
       fontSize: resolveFontPx(pos?.fontSize, getLayout().fontSize, d.frontmatter?.fontSize),
       code,
+      pinBox: n.tags ? nodePinBox(n, d) : null,
     });
   }
   function quickSize(d: OutlineFoldDoc, n: OutlineNode, pos: MapPoint | undefined, key?: string): { w: number; h: number } {
@@ -5920,7 +5954,7 @@ export function createMapView(
       const target = (t.closest('.map-jump-hit') as Element).getAttribute('data-jump') || '';
       // `<r:REGION:N>` / `<r:s:x>`: reveal through regions (stops at a sealed root, which asks
       // to unlock) and move focus + camera there; emits focusChange like any Map focus move.
-      if (!findNode(getDoc().nodes, target) && isRegionTarget(target)) handle.setFocus(target);
+      if (!findJumpTarget(getDoc().nodes, target) && isRegionTarget(target)) handle.setFocus(target);
       else jumpTo(target, id);
       return;
     }
@@ -6002,6 +6036,7 @@ export function createMapView(
     const branchColour = new Map<OutlineNode, { c: string; fill: boolean }>();
     type NodePaint = {
       thumb?: PillSize['thumb'];
+      pinBox?: PinBoxLayout;
       n: OutlineNode;
       key: string;
       pos: MapPoint;
@@ -6089,6 +6124,7 @@ export function createMapView(
         fontPx: size.fontPx,
         timeLeaf,
         thumb: size.thumb,
+        pinBox: size.pinBox,
       });
 
       if (foldable && !col) {
@@ -6160,6 +6196,7 @@ export function createMapView(
           fontPx,
           timeLeaf,
           thumb,
+          pinBox,
         }) => {
           const x = pos.x - w / 2;
           const y = pos.y - h / 2;
@@ -6170,7 +6207,9 @@ export function createMapView(
           const affordance = showMore || showLess ? MORE_AFFORDANCE_H : 0;
           // 0.5.21: a thumbnail sits above the caption; the caption block moves down.
           const thumbDrop = thumb ? (thumb.h + THUMB_INSET) / 2 : 0;
-          const textCentreY = pos.y - affordance / 2 + thumbDrop;
+          // A pin box sits under the caption; the caption block moves up.
+          const pinLift = pinBox ? (pinBox.h + PIN_BOX_PAD) / 2 : 0;
+          const textCentreY = pos.y - affordance / 2 + thumbDrop - pinLift;
           const focused = key === focusId;
           const widthHot = key === widthHotKey;
           const widthShown = widthHot || focused;
@@ -6241,7 +6280,7 @@ export function createMapView(
           </g>`;
               }
               if (piece.kind === 'jump') {
-                const ok = !!findNode(doc.nodes, piece.id) || isRegionTarget(piece.id);
+                const ok = !!findJumpTarget(doc.nodes, piece.id) || isRegionTarget(piece.id);
                 const g = `<g class="map-jump-hit${ok ? '' : ' is-broken'}" data-jump="${esc(piece.id)}"${ok ? '' : ' aria-disabled="true"'} transform="translate(${at} ${textCentreY})" cursor="${ok ? 'pointer' : 'default'}">
             <title>${esc(piece.id)}</title>
             <rect x="0" y="-11" width="${piece.w}" height="20" fill="transparent"/>
@@ -6277,6 +6316,7 @@ export function createMapView(
       ${foldChrome}
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
+      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot }) : ''}
       ${timeLeaf ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;
         },

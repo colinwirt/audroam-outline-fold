@@ -7,6 +7,9 @@ import { captionToHtml, showsAsCode } from './captionRich.js';
 import { iconForNode, iconForTask } from './icons.js';
 import { jumpChipLabel, noteLinkHref, resolveJumps, stripLinkTags } from './taskChrome.js';
 import { hasSealed } from './sealed.js';
+import { tagSummaries } from './tagPlugins.js';
+import { defaultTagRegistry } from './defaultTags.js';
+import { pinAnchors } from './pinout.js';
 import type { OutlineFoldDoc, OutlineNode, ToHtmlOptions } from './types.js';
 
 function esc(s: string): string {
@@ -153,6 +156,10 @@ function renderNode(
       return `<a class="${cls}" href="#id:${esc(id)}" data-hop-id="${esc(id)}" data-testid="of-jump-${esc(id)}"${ok ? '' : ' aria-disabled="true"'}>${esc(jumpChipLabel(doc, id))}</a>`;
     })
     .join('');
+  // Plugin tags show as a summary chip; the tag text itself is not in the caption.
+  const tagChips = tagSummaries(defaultTagRegistry, node, doc)
+    .map((s) => `<span class="${p}-tag-chip ${p}-tag-${esc(s.tag)}" data-tag="${esc(s.tag)}">${esc(s.text)}</span>`)
+    .join('');
   const code = showsAsCode(node, inheritedCode);
   const caption = !node.title
     ? ''
@@ -178,7 +185,7 @@ function renderNode(
     : '';
 
   return `<li role="treeitem" class="${p}-node${collapsed ? ` ${p}-collapsed` : ''}${locked ? ` ${p}-locked` : ''}${open ? ` ${p}-region-open` : ''}${node.regionRoot ? ` ${p}-region ${p}-region-${node.regionRoot}` : ''}${node.task ? ` ${p}-has-task` : ''}${node.cloud ? ` ${p}-cloud` : ''}${cloudColour ? ` ${p}-cloud-${cloudColour}` : ''}${colour ? ` ${p}-colour ${p}-colour-${colour}${fill ? ` ${p}-colour-fill` : ''}` : ''}" tabindex="-1" aria-level="${ariaLevel}"${ariaExpanded} ${dataAttrs}>
-  <div class="${p}-row">${foldBtn}${taskChrome}${icon}${node.icon ? nodeIconHtml(node.icon, p) : ''}<span class="${p}-title">${caption}${colour ? `<span class="${p}-sr">, ${colour}</span>` : ''}</span>${threadChip}${noteChips}${jumpChips}${kidChip}${zoneTools}${unlockBtn}</div>
+  <div class="${p}-row">${foldBtn}${taskChrome}${icon}${node.icon ? nodeIconHtml(node.icon, p) : ''}<span class="${p}-title">${caption}${colour ? `<span class="${p}-sr">, ${colour}</span>` : ''}</span>${threadChip}${noteChips}${jumpChips}${tagChips}${kidChip}${zoneTools}${unlockBtn}</div>
   ${body}${kids}
 </li>`;
 }
@@ -205,7 +212,7 @@ export function toHtml(doc: OutlineFoldDoc, options: ToHtmlOptions = {}): string
     ariaLabel: options.ariaLabel,
     interactiveTasks: options.interactiveTasks,
     noteUri: options.noteUri,
-    ids: collectIds(doc.nodes),
+    ids: new Set([...collectIds(doc.nodes), ...pinAnchors(doc).keys()]),
   };
   const p = opts.classPrefix;
   const label = esc(opts.ariaLabel ?? 'Outline');

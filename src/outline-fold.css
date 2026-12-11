@@ -557,6 +557,43 @@
   fill: var(--muted, var(--of-muted));
   font-weight: 400;
 }
+/* `<p:>` pin box: a body under the caption, pin cells on its edges or in a grid. */
+.map-pin-body {
+  fill: none;
+  stroke: var(--map-accent);
+  stroke-width: 1.25;
+}
+.map-pin-cell {
+  fill: var(--of-bg, #fff);
+  stroke: var(--map-accent);
+  stroke-width: 1;
+}
+.map-pin-label {
+  fill: currentColor;
+  font-family: var(--of-font);
+  font-size: 10px;
+  pointer-events: none;
+}
+.map-pin.is-wired .map-pin-cell {
+  fill: var(--map-accent);
+  fill-opacity: 0.18;
+}
+.map-pin.is-wired:hover .map-pin-cell {
+  fill-opacity: 0.32;
+}
+.map-pin.is-hot .map-pin-cell {
+  stroke-width: 2.5;
+}
+/* Outline summary chip for a plugin tag. */
+.of-tag-chip {
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid var(--of-muted, #8b9bab);
+  border-radius: 8px;
+  color: var(--of-muted, #8b9bab);
+  font-size: 0.8em;
+  white-space: nowrap;
+}
 .map-node.cue .map-label {
   fill: var(--cue-text);
 }
