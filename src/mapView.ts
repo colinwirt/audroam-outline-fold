@@ -1262,6 +1262,12 @@ function pinPortsMarkup(box: PinBoxLayout, owner: string, bx: number, by: number
   return `<g class="map-pin-ports" data-ports='${data}'/>`;
 }
 
+/** Column gap that leaves room for wire channels between boards. */
+const WIRE_GAP_X = 150;
+function packGapX(doc: OutlineFoldDoc): number | undefined {
+  return pinWires(doc).length ? WIRE_GAP_X : undefined;
+}
+
 function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
   const groups = [...svg.querySelectorAll<SVGGElement>('.map-pin-ports')];
   if (!groups.length) return '';
@@ -1269,7 +1275,7 @@ function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
   const pills: { x: number; y: number; w: number; h: number }[] = [];
   for (const g of groups) {
     const node = g.closest('.map-node');
-    const pillEl = node?.querySelector<SVGGraphicsElement>(':scope > rect.map-pill');
+    const pillEl = node ? ([...node.children].find((c) => c.matches('rect.map-pill')) as SVGGraphicsElement | undefined) : undefined;
     if (!pillEl) continue;
     const pill = { x: Number(pillEl.getAttribute('x')), y: Number(pillEl.getAttribute('y')), w: Number(pillEl.getAttribute('width')), h: Number(pillEl.getAttribute('height')) };
     pills.push(pill);
@@ -5403,6 +5409,7 @@ export function createMapView(
         };
         (d.nodes || []).forEach(stamp);
         return autoPackPositions(d, {
+          gapX: packGapX(d),
           isNodeCollapsed: (id) => isCollapsed(d, id),
           wrapCh: autoCh(),
           fontSize: resolveFontPx(undefined, getLayout().fontSize, getDoc().frontmatter?.fontSize),
@@ -5565,6 +5572,7 @@ export function createMapView(
       // Preserve wrapCh/maxLines nudges across recompute
       const prior = layout.nodes;
       const packed = autoPackPositions(doc, {
+        gapX: packGapX(doc),
         isNodeCollapsed: (id) => isCollapsed(doc, id),
         nodeLayout: prior,
         wrapCh: autoCh(),

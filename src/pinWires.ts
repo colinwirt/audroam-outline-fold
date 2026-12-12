@@ -134,61 +134,72 @@ interface Pt {
   y: number;
 }
 
-const STUB = 10;
-const LANE = 8;
-
-type Dir = 'n' | 'e' | 's' | 'w';
 type Rect = { x: number; y: number; w: number; h: number };
+type Facing = 'r' | 'l';
 
-const GAP = 4;
+const STUB = 8;
+const LANE = 8;
+const CORNER = 5;
+const LABEL_H = 13;
+const LABEL_CHAR_W = 5.6;
+const ROW_GAP = 2;
 
-/** Row bands of a grid: the gap above each row of cells, inside the grid body. */
-function gridChannelY(p: WirePort): number {
-  return p.cell.y - GAP / 2;
+type Exit = 'up' | 'down' | null;
+
+function onOuterColumn(p: WirePort, facing: Facing): boolean {
+  return facing === 'r' ? p.cell.x + p.cell.w >= p.grid.x + p.grid.w - 6 : p.cell.x <= p.grid.x + 6;
+}
+
+/** Whether a pin leaves over the top or under the bottom of its pill, or straight out of its side. */
+function exitOf(p: WirePort, facing: Facing): Exit {
+  if (p.side === 'n') return 'up';
+  if (p.side === 's') return 'down';
+  if (p.side === 'e') return facing === 'r' ? null : 'up';
+  if (p.side === 'w') return facing === 'l' ? null : 'up';
+  if (onOuterColumn(p, facing)) return null;
+  if (p.cell.y <= p.grid.y + 6) return 'up';
+  if (p.cell.y + p.cell.h >= p.grid.y + p.grid.h - 6) return 'down';
+  return null;
 }
 
 /**
- * Points from a pin to the right edge of its pill, staying off pin labels: edge pins
- * leave straight out of their side; grid pins step into the gap above their row and
- * run along it to the nearer side, then round the pill to its right side.
+ * Points from a pin out to the column gap on one side of its owner pill. The last
+ * point sits just outside the pill on that side. Pins that leave over the top or
+ * under the bottom run along a lane that is `lane` steps further out. A grid pin in
+ * a middle row, away from the outer columns, leaves along the gap above its row.
  */
-function exitOf(p: WirePort): { lead: Pt[]; end: Pt } {
+function lead(p: WirePort, facing: Facing, lane: number): Pt[] {
   const pill = p.pill;
-  const rightX = pill.x + pill.w + STUB;
-  if (p.side === 'e') {
-    const start = { x: p.x, y: p.y };
-    const end = { x: rightX, y: p.y };
-    return { lead: [start, end], end };
+  const outX = facing === 'r' ? pill.x + pill.w + STUB : pill.x - STUB;
+  const top = pill.y - STUB - lane * LANE;
+  const bottom = pill.y + pill.h + STUB + lane * LANE;
+  const kind = exitOf(p, facing);
+  const start = { x: p.x, y: p.y };
+  if (p.side === 'grid') {
+    const cy = p.cell.y + p.cell.h / 2;
+    const cx = p.cell.x + p.cell.w / 2;
+    if (kind === null && onOuterColumn(p, facing)) {
+      const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
+      return [{ x: edgeX, y: cy }, { x: outX, y: cy }];
+    }
+    if (kind === 'up') return [{ x: cx, y: p.cell.y }, { x: cx, y: top }, { x: outX, y: top }];
+    if (kind === 'down') return [{ x: cx, y: p.cell.y + p.cell.h }, { x: cx, y: bottom }, { x: outX, y: bottom }];
+    const gy = p.cell.y - ROW_GAP;
+    return [{ x: cx, y: p.cell.y }, { x: cx, y: gy }, { x: outX, y: gy }];
   }
-  if (p.side === 'w') {
-    const start = { x: p.x, y: p.y };
-    const leftX = pill.x - STUB;
-    const above = p.y - pill.y < pill.y + pill.h - p.y;
-    const roundY = above ? pill.y - STUB : pill.y + pill.h + STUB;
-    const end = { x: rightX, y: roundY };
-    return { lead: [start, { x: leftX, y: p.y }, { x: leftX, y: roundY }, end], end };
+  if (kind === 'up' && (p.side === 'n' || (p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
+    if (p.side === 'n') return [start, { x: p.x, y: top }, { x: outX, y: top }];
+    const edge = p.side === 'e' ? pill.x + pill.w + STUB : pill.x - STUB;
+    return [start, { x: edge, y: p.y }, { x: edge, y: top }, { x: outX, y: top }];
   }
-  if (p.side === 'n' || p.side === 's') {
-    const start = { x: p.x, y: p.y };
-    const outY = p.side === 'n' ? pill.y - STUB : pill.y + pill.h + STUB;
-    const end = { x: rightX, y: outY };
-    return { lead: [start, { x: p.x, y: outY }, end], end };
-  }
-  const leftHalf = p.cell.x + p.cell.w / 2 < p.grid.x + p.grid.w / 2;
-  const start = { x: leftHalf ? p.cell.x : p.cell.x + p.cell.w, y: p.cell.y + p.cell.h / 2 };
-  const chY = gridChannelY(p);
-  if (!leftHalf) {
-    const end = { x: rightX, y: chY };
-    return { lead: [start, { x: start.x, y: chY }, end], end };
-  }
-  const leftX = pill.x - STUB;
-  const end = { x: rightX, y: pill.y - STUB };
-  return { lead: [start, { x: start.x, y: chY }, { x: leftX, y: chY }, { x: leftX, y: pill.y - STUB }, end], end };
+  if (kind === 'down') return [start, { x: p.x, y: bottom }, { x: outX, y: bottom }];
+  return [start, { x: outX, y: p.y }];
 }
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
-function pathOf(points: Pt[]): string {
+/** A polyline with every corner rounded by up to CORNER. */
+export function roundedPath(points: readonly Pt[]): string {
   const pts: Pt[] = [];
   for (const p of points) {
     const last = pts[pts.length - 1];
@@ -200,63 +211,187 @@ function pathOf(points: Pt[]): string {
     const a = kept[kept.length - 1];
     const b = pts[i]!;
     const c = pts[i + 1];
-    if (a && c && ((Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - c.x) < 0.01) || (Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - c.y) < 0.01))) continue;
-    kept.push(b);
+    const straight = a && c && ((Math.abs(a.x - b.x) < 0.01 && Math.abs(b.x - c.x) < 0.01) || (Math.abs(a.y - b.y) < 0.01 && Math.abs(b.y - c.y) < 0.01));
+    if (!straight) kept.push(b);
   }
-  return kept.map((p, i) => `${i ? 'L' : 'M'} ${fmt(p.x)} ${fmt(p.y)}`).join(' ');
+  if (kept.length < 2) return '';
+  let d = 'M ' + fmt(kept[0]!.x) + ' ' + fmt(kept[0]!.y);
+  for (let i = 1; i < kept.length; i++) {
+    const prev = kept[i - 1]!;
+    const cur = kept[i]!;
+    const next = kept[i + 1];
+    if (!next) {
+      d += ' L ' + fmt(cur.x) + ' ' + fmt(cur.y);
+      continue;
+    }
+    const inLen = Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
+    const outLen = Math.abs(next.x - cur.x) + Math.abs(next.y - cur.y);
+    const r = Math.min(CORNER, inLen / 2, outLen / 2);
+    const ux = Math.sign(cur.x - prev.x);
+    const uy = Math.sign(cur.y - prev.y);
+    const vx = Math.sign(next.x - cur.x);
+    const vy = Math.sign(next.y - cur.y);
+    d += ' L ' + fmt(cur.x - ux * r) + ' ' + fmt(cur.y - uy * r) + ' Q ' + fmt(cur.x) + ' ' + fmt(cur.y) + ' ' + fmt(cur.x + vx * r) + ' ' + fmt(cur.y + vy * r);
+  }
+  return d;
 }
 
 const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+interface Segment {
+  wire: PinWire;
+  a: WirePort;
+  b: WirePort;
+  colA: number;
+  colB: number;
+}
+
+interface Routed {
+  wire: PinWire;
+  points: Pt[];
+}
+
+function samePill(a: Rect, b: Rect): boolean {
+  return a.x === b.x && a.y === b.y;
+}
+
 /**
- * SVG for the wires whose pins are all on drawn pin boxes. Each net runs through its
- * pins in listed order; wires leave their owner pills and run down lanes to the right
- * of every pill. Each wire carries its colour name beside its lane.
+ * SVG for the wires whose pins are on drawn pin boxes. Boards are grouped into
+ * columns by their left edge. A wire between two columns leaves its pin for the
+ * gap beside the board, runs down its own channel in the gap and enters the other
+ * pin from the gap on that side. A wire that skips a column passes over the top of
+ * the boards in between. Each wire carries a label of its colour and net name.
  */
-export function pinWiresSvg(
-  wires: readonly PinWire[],
-  ports: ReadonlyMap<string, WirePort>,
-  _obstacles: readonly Rect[] = [],
-): string {
-  const drawn = wires
-    .map((w) => ({ w, at: w.pins.map((p) => ports.get(p)) }))
-    .filter((d) => d.at.length >= 2 && d.at.every((p) => !!p)) as { w: PinWire; at: WirePort[] }[];
-  if (!drawn.length) return '';
-  let right = -Infinity;
-  for (const p of ports.values()) right = Math.max(right, p.pill.x + p.pill.w);
-  const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
-  const labels: { x: number; y: number; text: string }[] = [];
-  drawn.forEach(({ w, at }, lane) => {
-    const laneX = right + 26 + lane * LANE;
-    const path: Pt[] = [];
-    const laneYs: number[] = [];
-    at.forEach((p, i) => {
-      const e = exitOf(p);
-      if (i > 0) path.push({ x: laneX, y: e.end.y });
-      path.push(...[...e.lead].reverse());
-      path.push(...e.lead, { x: laneX, y: e.end.y });
-      laneYs.push(e.end.y);
-    });
-    const d = pathOf(path);
-    const stroke = wireStroke(w.colour);
-    const halo = w.colour === 'white' ? 'map-pin-wire-halo is-dark' : w.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
-    parts.push(`<path class="${halo}" d="${d}"/>`);
-    parts.push(`<path class="map-pin-wire" data-net="${escXml(w.net ?? '')}" data-colour="${escXml(w.colour)}" d="${d}" style="stroke:${stroke}"/>`);
-    const name = w.colour;
-    if (name) {
-      const mid = (Math.min(...laneYs) + Math.max(...laneYs)) / 2;
-      labels.push({ x: laneX, y: mid, text: name });
+export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[]): string {
+  const lefts = [...new Set([...ports.values()].map((p) => Math.round(p.pill.x)))].sort((a, b) => a - b);
+  const colOf = (p: WirePort) => lefts.indexOf(Math.round(p.pill.x));
+  const segments: Segment[] = [];
+  for (const wire of wires) {
+    for (let i = 0; i + 1 < wire.pins.length; i++) {
+      let a = ports.get(wire.pins[i]!);
+      let b = ports.get(wire.pins[i + 1]!);
+      if (!a || !b || samePill(a.pill, b.pill)) continue;
+      if (colOf(a) > colOf(b)) [a, b] = [b, a];
+      segments.push({ wire, a, b, colA: colOf(a), colB: colOf(b) });
     }
+  }
+  if (!segments.length) return '';
+
+  const rightEdge = (col: number) => Math.max(...pills.filter((p) => Math.round(p.x) === lefts[col]).map((p) => p.x + p.w));
+  const gapCentre = (g: number) => (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2;
+
+  const ends = segments.flatMap((s, i) => [
+    { i, side: 'a' as const, port: s.a, facing: 'r' as Facing },
+    { i, side: 'b' as const, port: s.b, facing: (s.colA === s.colB ? 'r' : 'l') as Facing },
+  ]);
+  const laneOf = new Map<string, number>();
+  const groups = new Map<string, typeof ends>();
+  for (const e of ends) {
+    const kind = exitOf(e.port, e.facing);
+    if (!kind) continue;
+    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), kind, e.facing].join(':');
+    groups.set(key, [...(groups.get(key) ?? []), e]);
+  }
+  for (const [key, list] of groups) {
+    const facing = key.split(':')[3];
+    list.sort((p, q) => p.port.x - q.port.x);
+    list.forEach((e, idx) => {
+      const outward = facing === 'r' ? list.length - 1 - idx : idx;
+      laneOf.set(e.i + e.side, outward);
+    });
+  }
+  const leads = segments.map((s, i) => ({
+    a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0),
+    b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0),
+  }));
+
+  const laneIn = new Map<number, number[]>();
+  segments.forEach((s, i) => {
+    const gaps = s.colA === s.colB ? [s.colA] : [s.colA, s.colB - 1];
+    for (const g of new Set(gaps)) laneIn.set(g, [...(laneIn.get(g) ?? []), i]);
   });
-  // Labels sit to the right of all lanes, stacked so they do not overlap.
-  const labelX = right + 26 + drawn.length * LANE + 6;
-  labels.sort((a, b) => a.y - b.y);
-  for (let i = 1; i < labels.length; i++) {
-    if (labels[i]!.y < labels[i - 1]!.y + 13) labels[i]!.y = labels[i - 1]!.y + 13;
+  for (const list of laneIn.values()) {
+    list.sort((x, y) => {
+      const ay = (leads[x]!.a.at(-1)!.y + leads[x]!.b.at(-1)!.y) / 2;
+      const by = (leads[y]!.a.at(-1)!.y + leads[y]!.b.at(-1)!.y) / 2;
+      return ay - by;
+    });
   }
-  for (const l of labels) {
-    parts.push(`<text class="map-pin-wire-label" x="${fmt(labelX)}" y="${fmt(l.y + 3.5)}" text-anchor="start">${escXml(l.text)}</text>`);
-  }
+  const channelX = (g: number, i: number) => {
+    const list = laneIn.get(g)!;
+    return gapCentre(g) + (list.indexOf(i) - (list.length - 1) / 2) * LANE;
+  };
+
+  const bypassCount = new Map<string, number>();
+  const routed: Routed[] = segments.map((s, i) => {
+    const la = leads[i]!.a;
+    const lb = leads[i]!.b;
+    const ya = la.at(-1)!.y;
+    const yb = lb.at(-1)!.y;
+    const points: Pt[] = [...la];
+    if (s.colA === s.colB) {
+      const x = channelX(s.colA, i);
+      points.push({ x, y: ya }, { x, y: yb });
+    } else if (s.colB === s.colA + 1) {
+      const x = channelX(s.colA, i);
+      points.push({ x, y: ya }, { x, y: yb });
+    } else {
+      const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
+      const key = s.colA + ':' + s.colB;
+      const k = bypassCount.get(key) ?? 0;
+      bypassCount.set(key, k + 1);
+      const over = Math.min(...between.map((p) => p.y), la.at(-1)!.y, lb.at(-1)!.y) - STUB - (k + 1) * LANE;
+      const x1 = channelX(s.colA, i);
+      const x2 = channelX(s.colB - 1, i);
+      points.push({ x: x1, y: ya }, { x: x1, y: over }, { x: x2, y: over }, { x: x2, y: yb });
+    }
+    points.push(...[...lb].reverse());
+    return { wire: s.wire, points };
+  });
+
+  const placed: Rect[] = [];
+  const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
+  const labels: string[] = [];
+  routed.forEach(({ wire, points }) => {
+    const d = roundedPath(points);
+    if (!d) return;
+    const halo = wire.colour === 'white' ? 'map-pin-wire-halo is-dark' : wire.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
+    parts.push('<path class="' + halo + '" d="' + d + '"/>');
+    parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '" style="stroke:' + wireStroke(wire.colour) + '"/>');
+    const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
+    if (!text) return;
+    const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
+    const spot = labelSpot(points, w, [...placed, ...pills]);
+    if (!spot) return;
+    placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
+    labels.push(
+      '<g class="map-pin-wire-tag"><rect x="' + fmt(spot.x - w / 2) + '" y="' + fmt(spot.y - LABEL_H / 2) + '" width="' + w + '" height="' + LABEL_H +
+        '" rx="6" ry="6" style="stroke:' + wireStroke(wire.colour) + '"/><text x="' + fmt(spot.x) + '" y="' + fmt(spot.y + 3.5) + '" text-anchor="middle">' + escXml(text) + '</text></g>',
+    );
+  });
+  parts.push(...labels);
   parts.push('</g>');
   return parts.join('');
+}
+
+/** A point on the route for a label of width w that overlaps no placed label, on the longest run that holds it. */
+function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[]): Pt | null {
+  const runs: { a: Pt; b: Pt; len: number; horizontal: boolean }[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    const len = Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    if (len > 0.01) runs.push({ a, b, len, horizontal: Math.abs(a.y - b.y) < 0.01 });
+  }
+  runs.sort((p, q) => Number(q.horizontal && q.len >= w + 8) - Number(p.horizontal && p.len >= w + 8) || q.len - p.len);
+  for (const run of runs) {
+    for (const t of [0.5, 0.35, 0.65, 0.22, 0.78]) {
+      const x = run.a.x + (run.b.x - run.a.x) * t;
+      const y = run.a.y + (run.b.y - run.a.y) * t;
+      const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
+      const hit = placed.some((r) => box.x < r.x + r.w && r.x < box.x + box.w && box.y < r.y + r.h && r.y < box.y + box.h);
+      if (!hit) return { x, y };
+    }
+  }
+  return null;
 }

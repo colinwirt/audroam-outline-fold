@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
-import { pinColours, pinJumps, pinWires, readNets, wireStroke } from '../src/pinWires.js';
+import { pinColours, pinJumps, pinWires, pinWiresSvg, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
-import { nodePinBox, pinBoxSvg } from '../src/pinout.js';
+import { nodePinBox, pinAnchors, pinBoxSvg } from '../src/pinout.js';
 
 const RIG = [
   '- Rig',
@@ -69,5 +69,112 @@ describe('pin wires', () => {
     expect(wireStroke('blue')).toBe('#3b82f6');
     expect(wireStroke('#123456')).toBe('#123456');
     expect(wireStroke('teal')).toBe('var(--connector)');
+  });
+});
+
+
+const CHAIN = [
+  '- Bench',
+  '  - Source <p:out@e,gnd@e> <a:src1>',
+  '    - Filter <p:in@w,out@e,gnd@s> <a:flt1>',
+  '      - out <r:load1.in>',
+  '      - Load <p:in@w,gnd@s> <a:load1>',
+  '',
+  '--- data ---',
+  'net.feed/colour: red',
+  'net.feed/pins: src1.out flt1.in',
+  'net.earth/colour: black',
+  'net.earth/pins: src1.gnd flt1.gnd load1.gnd',
+  '---',
+  '',
+].join('\n');
+
+describe('pins and wires across nesting levels', () => {
+  it('derives anchors, nets and jumps for boards nested under boards', () => {
+    const doc = parse(CHAIN);
+    expect([...pinAnchors(doc).keys()].sort()).toEqual(['flt1.gnd', 'flt1.in', 'flt1.out', 'load1.gnd', 'load1.in', 'src1.gnd', 'src1.out']);
+    expect(pinJumps(doc)).toEqual([{ from: 'flt1.out', to: 'load1.in' }]);
+    expect(pinWires(doc).map((w) => [w.colour, w.pins.join(' ')])).toEqual([
+      ['red', 'src1.out flt1.in'],
+      ['black', 'src1.gnd flt1.gnd load1.gnd'],
+      ['', 'flt1.out load1.in'],
+    ]);
+  });
+});
+
+const pill = (x: number, y = 100) => ({ x, y, w: 100, h: 60 });
+const port = (anchor: string, at: { x: number; y: number }, side: WirePort['side'], p: ReturnType<typeof pill>): WirePort => ({
+  anchor, x: at.x, y: at.y, side,
+  cell: { x: at.x - 20, y: at.y - 8, w: 40, h: 16 },
+  grid: { x: p.x, y: p.y, w: p.w, h: p.h },
+  pill: p,
+});
+const nums = (d: string) => (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+const pathsOf = (svg: string) => [...svg.matchAll(/<path class="map-pin-wire" data-net="([^"]*)" data-colour="([^"]*)" d="([^"]*)"/g)].map((m) => ({ net: m[1]!, colour: m[2]!, d: m[3]! }));
+
+describe('wire routing', () => {
+  const A = pill(0);
+  const B = pill(300);
+  const C = pill(600);
+  const ports = new Map<string, WirePort>([
+    ['a.out', port('a.out', { x: 100, y: 120 }, 'e', A)],
+    ['a.up', port('a.up', { x: 40, y: 100 }, 'n', A)],
+    ['a.up2', port('a.up2', { x: 70, y: 100 }, 'n', A)],
+    ['b.in', port('b.in', { x: 300, y: 140 }, 'w', B)],
+    ['b.out', port('b.out', { x: 400, y: 130 }, 'e', B)],
+    ['b.gnd', port('b.gnd', { x: 350, y: 160 }, 's', B)],
+    ['c.in', port('c.in', { x: 600, y: 150 }, 'w', C)],
+    ['c.in2', port('c.in2', { x: 600, y: 110 }, 'w', C)],
+  ]);
+  const wire = (net: string, colour: string, ...pins: string[]): PinWire => ({ net, colour, pins });
+  const obstacles = [A, B, C];
+
+  it('joins adjacent columns port to port between the two boards', () => {
+    const svg = pinWiresSvg([wire('feed', 'red', 'a.out', 'b.in')], ports, obstacles);
+    const [p] = pathsOf(svg);
+    const n = nums(p!.d);
+    expect(n.slice(0, 2)).toEqual([100, 120]);
+    expect(n.slice(-2)).toEqual([300, 140]);
+    const xs = n.filter((_, i) => i % 2 === 0);
+    expect(Math.min(...xs)).toBe(100);
+    expect(Math.max(...xs)).toBe(300);
+    expect(p!.d).toContain('Q');
+    expect(svg).toContain('>red feed<');
+  });
+
+  it('sends a wire that skips a column over the top of the boards between', () => {
+    const svg = pinWiresSvg([wire('far', 'green', 'a.out', 'c.in')], ports, obstacles);
+    const ys = nums(pathsOf(svg)[0]!.d).filter((_, i) => i % 2 === 1);
+    expect(Math.min(...ys)).toBeLessThan(B.y);
+  });
+
+  it('draws nothing for pins on one board and keeps going past them', () => {
+    expect(pinWiresSvg([wire('x', 'red', 'b.in', 'b.out')], ports, obstacles)).toBe('');
+    const svg = pinWiresSvg([wire('chain', 'red', 'a.out', 'b.in', 'b.out', 'c.in')], ports, obstacles);
+    expect(pathsOf(svg)).toHaveLength(2);
+  });
+
+  it('gives wires that leave over the same side their own lanes', () => {
+    const svg = pinWiresSvg([wire('one', 'red', 'a.up', 'b.in'), wire('two', 'blue', 'a.up2', 'c.in2')], ports, obstacles);
+    const tops = pathsOf(svg).map((p) => Math.min(...nums(p.d).filter((_, i) => i % 2 === 1)));
+    expect(new Set(tops).size).toBe(2);
+  });
+
+  it('labels same-coloured nets with their net names so they can be told apart', () => {
+    const svg = pinWiresSvg([wire('rst', 'blue', 'a.out', 'b.in'), wire('en', 'blue', 'b.out', 'c.in')], ports, obstacles);
+    expect(svg).toContain('>blue rst<');
+    expect(svg).toContain('>blue en<');
+  });
+
+  it('puts a light halo under black wires and a dark one under white wires', () => {
+    const svg = pinWiresSvg([wire('e', 'black', 'a.out', 'b.in'), wire('w', 'white', 'b.out', 'c.in')], ports, obstacles);
+    expect(svg).toContain('map-pin-wire-halo is-light');
+    expect(svg).toContain('map-pin-wire-halo is-dark');
+  });
+
+  it('rounds corners and drops points on straight runs', () => {
+    expect(roundedPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }])).toBe('M 0 0 L 20 0');
+    const d = roundedPath([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }]);
+    expect(d).toBe('M 0 0 L 35 0 Q 40 0 40 5 L 40 40');
   });
 });

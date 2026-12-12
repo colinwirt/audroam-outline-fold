@@ -1892,11 +1892,12 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 .map-pin-wire-halo.is-dark {
   stroke: #1d2a36;
 }
-.map-pin-wire-label {
+.map-pin-wire-tag rect {
+  fill: var(--map-bg);
+  stroke-width: 1.25;
+}
+.map-pin-wire-tag text {
   fill: var(--map-node-text);
-  stroke: var(--map-bg);
-  stroke-width: 3;
-  paint-order: stroke;
   font-family: var(--of-font);
-  font-size: 10px;
+  font-size: 9.5px;
 }
