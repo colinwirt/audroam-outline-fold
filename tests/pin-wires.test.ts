@@ -142,10 +142,10 @@ describe('wire routing', () => {
     expect(svg).toContain('>red feed<');
   });
 
-  it('sends a wire that skips a column over the top of the boards between', () => {
+  it('sends a wire that skips a column past the boards between, above or below', () => {
     const svg = pinWiresSvg([wire('far', 'green', 'a.out', 'c.in')], ports, obstacles);
     const ys = nums(pathsOf(svg)[0]!.d).filter((_, i) => i % 2 === 1);
-    expect(Math.min(...ys)).toBeLessThan(B.y);
+    expect(Math.min(...ys) < B.y || Math.max(...ys) > B.y + B.h).toBe(true);
   });
 
   it('draws nothing for pins on one board and keeps going past them', () => {

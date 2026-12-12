@@ -35,6 +35,7 @@ export {
   pinoutDiagnostics,
   pinoutPlugin,
 } from './pinout.js';
+export { pinWireDiagnostics, pinWires, type BypassSide, type PinWire } from './pinWires.js';
 export type { PinBoxLayout, PinBoxOptions, PinEdge, PinoutModel, PinSide, PinSpec, PinTarget, PlacedPin } from './pinout.js';
 export { serialize, portableCopy, cleanCopy } from './serialize.js';
 export { toggleFold, isCollapsed, setExpandLevel, type ExpandLevel, type SetExpandLevelOptions } from './fold.js';

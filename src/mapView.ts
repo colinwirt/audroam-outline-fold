@@ -1289,7 +1289,11 @@ function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
     const pill = { x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) };
     if (!pills.some((q) => q.x === pill.x && q.y === pill.y)) pills.push(pill);
   }
-  return pinWiresSvg(pinWires(doc), ports, pills);
+  const handles = [...svg.querySelectorAll<SVGGElement>('.map-fold-indicator')].map((g) => {
+    const m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(g.getAttribute('transform') ?? '');
+    return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
+  }).filter((h): h is { x: number; y: number } => h !== null);
+  return pinWiresSvg(pinWires(doc), ports, pills, handles);
 }
 
 

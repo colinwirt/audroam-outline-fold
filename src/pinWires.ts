@@ -1,5 +1,6 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
+import type { TagDiagnostic } from './tagPlugins.js';
 import { nodePinout, pinAnchor } from './pinout.js';
 
 /** A coloured connection on the Map: one net from the data block, or one <r:> jump between pins. */
@@ -10,7 +11,11 @@ export interface PinWire {
   colour: string;
   /** Pin anchors in path order. */
   pins: string[];
+  /** Side a column-skipping wire passes, from `net.<name>/route`; unset for the default. */
+  route?: BypassSide;
 }
+
+export type BypassSide = 'top' | 'bottom';
 
 export interface PinJump {
   from: string;
@@ -46,7 +51,12 @@ export function pinJumps(doc: Pick<OutlineFoldDoc, 'nodes'>): PinJump[] {
 
 const NET_ID = /^net\.(.+)$/;
 
-/** Nets written as `net.<name>/pins` and `net.<name>/colour`, in data-block order. */
+function routeOf(rec: Record<string, string>): BypassSide | undefined {
+  const v = (rec.route ?? '').trim().toLowerCase();
+  return v === 'top' || v === 'bottom' ? v : undefined;
+}
+
+/** Nets written as `net.<name>/pins` and `net.<name>/colour`, with `net.<name>/route`, in data-block order. */
 export function readNets(data: DataFields): PinWire[] {
   const out: PinWire[] = [];
   for (const [id, rec] of data) {
@@ -54,7 +64,20 @@ export function readNets(data: DataFields): PinWire[] {
     if (!m || !rec.pins) continue;
     const pins = rec.pins.split(/[\s,]+/).filter(Boolean);
     if (pins.length < 2) continue;
-    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins });
+    const route = routeOf(rec);
+    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins, ...(route ? { route } : {}) });
+  }
+  return out;
+}
+
+/** Warnings for `net.<name>/route` values other than `top` or `bottom`, which are ignored. */
+export function pinWireDiagnostics(data: DataFields): TagDiagnostic[] {
+  const out: TagDiagnostic[] = [];
+  for (const [id, rec] of data) {
+    const m = NET_ID.exec(id);
+    if (!m || rec.route === undefined) continue;
+    const v = rec.route.trim().toLowerCase();
+    if (v !== 'top' && v !== 'bottom') out.push({ severity: 'warning', code: 'bad-route', message: `${id}/route "${rec.route.trim()}" is not top or bottom; it is ignored` });
   }
   return out;
 }
@@ -84,7 +107,7 @@ export function pinWires(doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data: D
     if (joined.has(key) || seen.has(key)) continue;
     seen.add(key);
     const net = (netsOf.get(j.from) ?? []).find((n) => n.pins.includes(j.to));
-    out.push({ net: net?.net ?? null, colour: net?.colour ?? '', pins: [j.from, j.to] });
+    out.push({ net: net?.net ?? null, colour: net?.colour ?? '', pins: [j.from, j.to], ...(net?.route ? { route: net.route } : {}) });
   }
   return out;
 }
@@ -196,6 +219,58 @@ function lead(p: WirePort, facing: Facing, lane: number): Pt[] {
   return [start, { x: outX, y: p.y }];
 }
 
+const HANDLE_CLEAR = 13;
+
+/**
+ * Side a column-skipping wire passes the boards between its ends. `net.<name>/route`
+ * decides when written. Otherwise both ends in the lower half of their boards go
+ * below, both in the upper half go above, and mixed ends take the shorter way.
+ */
+function bypassSide(s: Segment, ya: number, yb: number, span: readonly Rect[]): BypassSide {
+  if (s.wire.route) return s.wire.route;
+  const half = (p: WirePort) => Math.sign(p.y - (p.pill.y + p.pill.h / 2));
+  const ha = half(s.a);
+  const hb = half(s.b);
+  if (ha > 0 && hb > 0) return 'bottom';
+  if (ha < 0 && hb < 0) return 'top';
+  const over = Math.min(...span.map((p) => p.y), ya, yb) - STUB - LANE;
+  const under = Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + LANE;
+  return ya - over + (yb - over) <= under - ya + (under - yb) ? 'top' : 'bottom';
+}
+
+const HANDLE_JOG = 4;
+
+/**
+ * Steps a horizontal run around each fold handle it would cross, above or below the
+ * ring on the side the run is already on, so the see-through handle stays clear.
+ */
+function clearHandles(points: readonly Pt[], handles: readonly Pt[]): Pt[] {
+  if (!handles.length) return [...points];
+  const out: Pt[] = [points[0]!];
+  for (let i = 1; i < points.length; i++) {
+    const a = out[out.length - 1]!;
+    const b = points[i]!;
+    if (Math.abs(a.y - b.y) < 0.01 && Math.abs(a.x - b.x) > 0.01) {
+      const dir = Math.sign(b.x - a.x);
+      const hit = handles
+        .filter((h) => Math.abs(h.y - a.y) < HANDLE_CLEAR && (h.x - a.x) * dir > 0 && (b.x - h.x) * dir > HANDLE_CLEAR)
+        .sort((p, q) => (p.x - q.x) * dir);
+      let from = a;
+      for (const h of hit) {
+        const y = h.y + (a.y >= h.y ? 1 : -1) * (HANDLE_CLEAR + HANDLE_JOG);
+        const x1 = (h.x - dir * HANDLE_CLEAR - from.x) * dir < 0 ? from.x : h.x - dir * HANDLE_CLEAR;
+        const x2 = h.x + dir * HANDLE_CLEAR;
+        if ((b.x - x2) * dir < 0) continue;
+        out.push({ x: x1, y: a.y }, { x: x1, y }, { x: x2, y });
+        from = { x: x2, y };
+      }
+      if (from !== a) out.push({ x: from.x, y: a.y });
+    }
+    out.push(b);
+  }
+  return out;
+}
+
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
 
 /** A polyline with every corner rounded by up to CORNER. */
@@ -262,7 +337,7 @@ function samePill(a: Rect, b: Rect): boolean {
  * pin from the gap on that side. A wire that skips a column passes over the top of
  * the boards in between. Each wire carries a label of its colour and net name.
  */
-export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[]): string {
+export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[], handles: readonly Pt[] = []): string {
   const lefts = [...new Set([...ports.values()].map((p) => Math.round(p.pill.x)))].sort((a, b) => a - b);
   const colOf = (p: WirePort) => lefts.indexOf(Math.round(p.pill.x));
   const segments: Segment[] = [];
@@ -310,13 +385,6 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     const gaps = s.colA === s.colB ? [s.colA] : [s.colA, s.colB - 1];
     for (const g of new Set(gaps)) laneIn.set(g, [...(laneIn.get(g) ?? []), i]);
   });
-  for (const list of laneIn.values()) {
-    list.sort((x, y) => {
-      const ay = (leads[x]!.a.at(-1)!.y + leads[x]!.b.at(-1)!.y) / 2;
-      const by = (leads[y]!.a.at(-1)!.y + leads[y]!.b.at(-1)!.y) / 2;
-      return ay - by;
-    });
-  }
   const channelX = (g: number, i: number) => {
     const list = laneIn.get(g)!;
     return gapCentre(g) + (list.indexOf(i) - (list.length - 1) / 2) * LANE;
@@ -329,24 +397,26 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     const ya = la.at(-1)!.y;
     const yb = lb.at(-1)!.y;
     const points: Pt[] = [...la];
-    if (s.colA === s.colB) {
-      const x = channelX(s.colA, i);
-      points.push({ x, y: ya }, { x, y: yb });
-    } else if (s.colB === s.colA + 1) {
+    if (s.colB <= s.colA + 1) {
       const x = channelX(s.colA, i);
       points.push({ x, y: ya }, { x, y: yb });
     } else {
       const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
-      const key = s.colA + ':' + s.colB;
-      const k = bypassCount.get(key) ?? 0;
-      bypassCount.set(key, k + 1);
-      const over = Math.min(...between.map((p) => p.y), la.at(-1)!.y, lb.at(-1)!.y) - STUB - (k + 1) * LANE;
+      const span = [...between, s.a.pill, s.b.pill];
       const x1 = channelX(s.colA, i);
       const x2 = channelX(s.colB - 1, i);
-      points.push({ x: x1, y: ya }, { x: x1, y: over }, { x: x2, y: over }, { x: x2, y: yb });
+      const side = bypassSide(s, ya, yb, span);
+      const key = s.colA + ':' + s.colB + ':' + side;
+      const k = bypassCount.get(key) ?? 0;
+      bypassCount.set(key, k + 1);
+      const y =
+        side === 'top'
+          ? Math.min(...span.map((p) => p.y), ya, yb) - STUB - (k + 1) * LANE
+          : Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + (k + 1) * LANE;
+      points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
     }
     points.push(...[...lb].reverse());
-    return { wire: s.wire, points };
+    return { wire: s.wire, points: clearHandles(points, handles) };
   });
 
   const placed: Rect[] = [];
@@ -361,7 +431,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
     if (!text) return;
     const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
-    const spot = labelSpot(points, w, [...placed, ...pills]);
+    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))]);
     if (!spot) return;
     placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
     labels.push(
