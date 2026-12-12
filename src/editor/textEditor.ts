@@ -152,6 +152,11 @@ export interface TrailerBlock {
   from: number;
   /** End of the block, including any blank lines before the next one. */
   to: number;
+  /** The block's content: after its header line, up to its closing `---` line. */
+  bodyFrom: number;
+  bodyTo: number;
+  /** Plain blocks (data, layout, other names, unnamed) can be edited while open. */
+  editable: boolean;
 }
 
 function blockLabel(name: string | null): string {
@@ -159,35 +164,44 @@ function blockLabel(name: string | null): string {
   return FENCE_NAME[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
 }
 
+const LOCKED_BLOCKS = new Set(['payloads', 'sealed', 'enc', 'keyring', 'keys']);
+
 /** The blocks of the locked trailer in document order. Empty when the note has none. */
 export function trailerBlocks(text: string): TrailerBlock[] {
   const start = trailerFenceFrom(text);
   if (start >= text.length) return [];
-  const heads: { name: string | null; from: number }[] = [];
+  const heads: { name: string | null; from: number; bodyFrom: number; close: number | null }[] = [];
   let inside = false;
   let pos = start;
   for (const line of text.slice(start).split('\n')) {
     const header = BLOCK_HEADER.exec(line);
     if (header) {
-      heads.push({ name: normalBlockName(header[1]!), from: pos });
+      heads.push({ name: normalBlockName(header[1]!), from: pos, bodyFrom: pos + line.length + 1, close: null });
       inside = true;
     } else if (BLOCK_FENCE.test(line)) {
-      if (!inside) heads.push({ name: null, from: pos });
+      if (!inside) heads.push({ name: null, from: pos, bodyFrom: pos + line.length + 1, close: null });
+      else if (heads.length) heads[heads.length - 1]!.close = pos;
       inside = !inside;
     }
     pos += line.length + 1;
   }
-  if (!heads.length || heads[0]!.from !== start) heads.unshift({ name: null, from: start });
+  if (!heads.length || heads[0]!.from !== start) heads.unshift({ name: null, from: start, bodyFrom: start, close: null });
   const seen = new Map<string, number>();
   return heads.map((h, i) => {
     const id = h.name ?? '';
     const n = seen.get(id) ?? 0;
     seen.set(id, n + 1);
+    const to = i + 1 < heads.length ? heads[i + 1]!.from - 1 : text.length;
+    const bodyFrom = Math.min(h.bodyFrom, to);
+    const bodyTo = h.close === null ? to : Math.max(bodyFrom, h.close);
     return {
       key: `${id}#${n}`,
       label: blockLabel(h.name),
       from: h.from,
-      to: i + 1 < heads.length ? heads[i + 1]!.from - 1 : text.length,
+      to,
+      bodyFrom,
+      bodyTo,
+      editable: h.name === null || !LOCKED_BLOCKS.has(h.name),
     };
   });
 }
@@ -196,8 +210,8 @@ const setBlockOpen = StateEffect.define<{ key: string; open: boolean }>();
 
 /** One pill per trailer block. Opening one does not change the note or the other pills. */
 class TrailerPill extends WidgetType {
-  constructor(readonly key: string, readonly label: string, readonly open: boolean) { super(); }
-  eq(o: TrailerPill): boolean { return o.key === this.key && o.label === this.label && o.open === this.open; }
+  constructor(readonly key: string, readonly label: string, readonly open: boolean, readonly plain = false) { super(); }
+  eq(o: TrailerPill): boolean { return o.key === this.key && o.label === this.label && o.open === this.open && o.plain === this.plain; }
   get estimatedHeight(): number { return 32; }
   toDOM(view: EditorView): HTMLElement {
     const row = document.createElement('div');
@@ -209,7 +223,7 @@ class TrailerPill extends WidgetType {
     btn.setAttribute('aria-expanded', this.open ? 'true' : 'false');
     btn.title = this.open
       ? 'Hide this block. The note still stores it.'
-      : 'Show this block. It stays read-only.';
+      : this.plain ? 'Show this block.' : 'Show this block. It stays read-only.';
     const mark = document.createElement('span');
     mark.setAttribute('aria-hidden', 'true');
     mark.textContent = this.open ? '\u25be' : '\u25b8';
@@ -239,12 +253,12 @@ function trailerDeco(doc: Text, open: ReadonlySet<string>): DecorationSet {
   const ranges = [];
   for (const b of trailerBlocks(doc.toString())) {
     const shown = open.has(b.key);
-    const pill = new TrailerPill(b.key, b.label, shown);
+    const pill = new TrailerPill(b.key, b.label, shown, b.editable);
     if (!shown) {
       ranges.push(Decoration.replace({ widget: pill, block: true }).range(b.from, b.to));
     } else {
       ranges.push(Decoration.widget({ widget: pill, block: true, side: -1 }).range(b.from));
-      ranges.push(Decoration.mark({ class: 'of-trailer-locked' }).range(b.from, b.to));
+      ranges.push(Decoration.mark({ class: b.editable ? 'of-trailer-plain' : 'of-trailer-locked' }).range(b.from, b.to));
     }
   }
   return Decoration.set(ranges, true);
@@ -265,6 +279,38 @@ const trailerFold = StateField.define<{ open: ReadonlySet<string>; deco: Decorat
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
 });
+
+/**
+ * A trailer edit is allowed when every change stays in the content of one open plain
+ * block and the result keeps the same blocks, their headers and closing fences, and
+ * the text of every locked block.
+ */
+function trailerEditAllowed(tr: Transaction, start: string): boolean {
+  const open = tr.startState.field(trailerFold, false)?.open;
+  if (!open) return false;
+  const blocks = trailerBlocks(start);
+  const plains = blocks.filter((b) => b.editable && open.has(b.key));
+  let ok = true;
+  tr.changes.iterChanges((from, to, _fb, _tb, ins) => {
+    const host = plains.find((b) => from >= b.bodyFrom && to <= b.bodyTo);
+    if (!host || ins.toString().includes('\r')) ok = false;
+  });
+  if (!ok) return false;
+  const next = tr.newDoc.toString();
+  if (next.slice(0, trailerFenceFrom(next)) !== start.slice(0, trailerFenceFrom(start))) return false;
+  const after = trailerBlocks(next);
+  if (after.length !== blocks.length) return false;
+  return blocks.every((b, i) => {
+    const a = after[i]!;
+    if (a.key !== b.key) return false;
+    if (next.slice(a.from, a.bodyFrom) !== start.slice(b.from, b.bodyFrom)) return false;
+    if (!b.editable || !open.has(b.key)) return next.slice(a.from, a.to) === start.slice(b.from, b.to);
+    // The closing fence and the blank lines after it stay as written.
+    if (next.slice(a.bodyTo, a.to) !== start.slice(b.bodyTo, b.to)) return false;
+    // A fence or header line in the content, indented or not, would end the block early or start another.
+    return !next.slice(a.bodyFrom, a.bodyTo).split('\n').some((l) => BLOCK_FENCE.test(l.trim()) || BLOCK_HEADER.test(l.trim()));
+  });
+}
 
 const setHostRegions = StateEffect.define<HostRegion[]>();
 
@@ -363,6 +409,11 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
   // the guard must see the user's edit before this adds trailer deletions.
   ext.push(EditorState.transactionFilter.of((tr) => {
     if (writing || !tr.docChanged) return tr;
+    // Typing inside the layout block can pass through a key that names no line yet.
+    const trailer = trailerFenceFrom(tr.startState.doc.toString());
+    let inTrailer = false;
+    tr.changes.iterChanges((from) => { if (from >= trailer) inTrailer = true; });
+    if (inTrailer && trailer < tr.startState.doc.length) return tr;
     const next = tr.newDoc.toString();
     const pruned = dropUnattachedLayoutEntries(next);
     if (pruned === next) return tr;
@@ -402,6 +453,7 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
       let blocked = false;
       tr.changes.iterChanges((_f, to) => { if (to > cut) blocked = true; });
       if (!blocked) return tr;
+      if (trailerEditAllowed(tr, start)) return tr;
       // A change that starts on the fence is dropped. Showing the block is not a way to edit it.
       // A change that starts in the outline and reaches the fence keeps only the outline part.
       const parts: { from: number; to: number; insert: string }[] = [];

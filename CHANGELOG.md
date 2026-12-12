@@ -5,6 +5,7 @@
 Text editor
 
 - Each trailing block (payloads, keyring, layout, data and any other) gets its own pill in place of the single combined pill. Opening one shows only that block, so a long sealed payload no longer opens the others with it. Every block stays read-only and the note text is unchanged. Open state is per editor and is not saved.
+- An open plain trailing block (data, layout, other names, unnamed) can be edited in the text editor. Its header and closing fence stay fixed, and a fence or header line typed inside it is refused. Payloads, sealed, enc, keyring and keys blocks stay read-only.
 
 ## 0.7.18 — 2026-12-12
 
