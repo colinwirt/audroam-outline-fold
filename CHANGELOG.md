@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Tab and Shift-Tab in an unlocked sealed zone keep the caret and the selection. The zone's Tab handler stops the key from reaching the editor, so it never counted as typing: a Map follow that re-asserted the focused row right after the indent moved the caret to that row, usually the zone's first line, and the selection was lost. A follow no longer moves the caret of a zone that has focus and was typed in within the last 1.5 s.
+
 ## 0.7.16 — 2026-12-08
 
 An open sealed region no longer draws its own branch twice, and its rows stay where they were placed.

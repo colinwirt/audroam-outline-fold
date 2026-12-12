@@ -473,6 +473,13 @@ export function joinZoneText(body: string, trailer: string): string {
 const zoneViews = new Map<RegionId, EditorView>();
 /** Until this time, a map follow owns the pane: keep that zone's caret line centered. */
 const followSnapUntil = new Map<RegionId, number>();
+/** A follow from the Map or Outline waits this long after typing, so a keystroke is not yanked back. */
+const FOLLOW_TYPING_PAUSE_MS = 1500;
+/** Last key pressed inside any zone. A zone's Tab handler stops the event, so the main editor never sees it. */
+let zoneKeyAt = 0;
+/** A zone holds focus and was typed in just now. */
+const zoneIsBeingTyped = (): boolean =>
+  Date.now() - zoneKeyAt < FOLLOW_TYPING_PAUSE_MS && [...zoneViews.values()].some((z) => z.hasFocus);
 /**
  * Until this time, typing, a format write-back, or a save refresh owns the pane.
  * Keep that caret line on screen (nearest), even if Save moved DOM focus out of
@@ -716,6 +723,8 @@ class SecureZone extends WidgetType {
         else outdentAnchor();
       } else if (canIndent(view.state)) indentMore(view);
     };
+    const markZoneKey = () => { zoneKeyAt = Date.now(); };
+    wrap.addEventListener('keydown', markZoneKey, true);
     wrap.addEventListener('keydown', onZoneTab, true);
     // The zone scroller is overflow:visible, so CodeMirror's measure treats the outer
     // text scroller as its scroll parent and, on each keystroke, sets that scroller to
@@ -798,6 +807,7 @@ class SecureZone extends WidgetType {
       if (gone) return; // CM may destroy a widget DOM twice across a fast lock/unlock
       gone = true;
       offSync();
+      wrap.removeEventListener('keydown', markZoneKey, true);
       wrap.removeEventListener('keydown', onZoneTab, true);
       window.visualViewport?.removeEventListener('resize', onKeyboard);
       window.visualViewport?.removeEventListener('scroll', onKeyboard);
@@ -1070,9 +1080,12 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
     };
     const off = opts.focus?.subscribe((id, source) => {
       if (source === 'editor') return;
+      // A repaint re-asserts the focused id as 'again'. While a zone is being typed in, that
+      // must not pull its caret or selection back to the focused row.
+      if (zoneIsBeingTyped()) return;
       // A second click on the focused item follows even during the typing pause.
       // Other focus moves still wait, so a keystroke is not yanked back.
-      if (source !== 'again' && Date.now() - typedAt < 1500) return;
+      if (source !== 'again' && Date.now() - typedAt < FOLLOW_TYPING_PAUSE_MS) return;
       placeFollow(id);
     });
     return {
@@ -1084,7 +1097,7 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
       update(u) {
         if (!u.docChanged) return;
         if (!u.transactions.some((tr) => tr.annotation(Transaction.remote))) return;
-        if (Date.now() - typedAt < 1500) return;
+        if (Date.now() - typedAt < FOLLOW_TYPING_PAUSE_MS) return;
         const id = opts.focus?.get();
         if (!id) return;
         requestAnimationFrame(() => {
