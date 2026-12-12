@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.7.19 — 2026-12-13
+
+Trailing blocks in the text editor each get their own pill, and plain blocks such as data and layout can be edited in place.
 
 Text editor
 
