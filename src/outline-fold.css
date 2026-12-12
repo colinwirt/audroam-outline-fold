@@ -568,6 +568,16 @@
   stroke: var(--map-accent);
   stroke-width: 1;
 }
+.map-pin-blank {
+  fill: none;
+  stroke: var(--map-accent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.45;
+}
+.map-pin-one {
+  fill: var(--map-accent);
+}
 .map-pin-label {
   fill: currentColor;
   font-family: var(--of-font);

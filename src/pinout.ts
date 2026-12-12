@@ -12,7 +12,8 @@ import { readDataFields, type DataFields } from './dataBlock.js';
  *
  * A range expands to single pins in source order. An item with no role uses each
  * pin's name as its role. Pin names take letters, digits, `_` and `-`: the dot
- * joins a pin to its owner's anchor (`3bus1.p1`).
+ * joins a pin to its owner's anchor (`3bus1.p1`). A lone `-` is a blank cell in a
+ * grid.
  */
 
 export type PinEdge = 'n' | 'e' | 's' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
@@ -25,6 +26,8 @@ export interface PinSpec {
   edge?: PinEdge;
   /** Index of the item the pin came from. */
   item: number;
+  /** A `-` placeholder that takes a grid cell and is not a pin. */
+  blank?: true;
 }
 
 export interface PinoutModel {
@@ -89,6 +92,10 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
       text = text.slice(eq + 1).trim();
       if (!role) diagnostics.push(warn('empty-role', `item ${item + 1} has "=" with no role`));
     }
+    if (text === '-' && !role && !edge) {
+      pins.push({ name: '-', role: '', item, blank: true });
+      return;
+    }
     const names: string[] = [];
     const dots = text.indexOf('..');
     if (dots >= 0) expandRange(text.slice(0, dots).trim(), text.slice(dots + 2).trim(), names, diagnostics);
@@ -107,11 +114,12 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
 }
 
 function summary(model: PinoutModel): string | null {
-  if (!model.pins.length) return null;
+  const real = model.pins.filter((p) => !p.blank);
+  if (!real.length) return null;
   const counts = new Map<string, number>();
-  for (const p of model.pins) counts.set(p.role, (counts.get(p.role) ?? 0) + 1);
+  for (const p of real) counts.set(p.role, (counts.get(p.role) ?? 0) + 1);
   const roles = [...counts].map(([role, n]) => (n > 1 ? `${role} ${n}` : role));
-  const head = `${model.pins.length} pin${model.pins.length === 1 ? '' : 's'}`;
+  const head = `${real.length} pin${real.length === 1 ? '' : 's'}`;
   return roles.length > 4 ? head : `${head}: ${roles.join(' · ')}`;
 }
 
@@ -159,6 +167,7 @@ export function pinAnchors(doc: Pick<OutlineFoldDoc, 'nodes'>): Map<string, PinT
     if (!n.writtenId) return;
     const p = nodePinout(n);
     for (const pin of p?.model.pins ?? []) {
+      if (pin.blank) continue;
       const id = pinAnchor(n.writtenId, pin.name);
       if (!written.has(id) && !out.has(id)) out.set(id, { owner: n, pin: pin.name });
     }
@@ -182,6 +191,7 @@ export function pinoutDiagnostics(doc: Pick<OutlineFoldDoc, 'nodes'>): (TagDiagn
     }
     if (!n.writtenId) return;
     for (const pin of p.model.pins) {
+      if (pin.blank) continue;
       const id = pinAnchor(n.writtenId, pin.name);
       if (written.has(id)) out.push({ ...warn('derived-anchor-shadowed', `a line written <a:${id}> takes that id from the pin`), node: n });
     }
@@ -213,6 +223,16 @@ export interface PlacedPin {
   /** Where a wire would attach, in box coordinates. */
   port: { x: number; y: number };
   jumps: string[];
+  /** The first pin of a grid, marked as pin 1. */
+  pin1?: true;
+}
+
+/** An empty grid cell left by a `-` placeholder, in box coordinates. */
+export interface BlankCell {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
 }
 
 export interface PinBoxLayout {
@@ -224,6 +244,8 @@ export interface PinBoxLayout {
   pins: PlacedPin[];
   /** Pins a grid has no cell for. */
   hidden: string[];
+  /** Empty cells in a grid. */
+  blanks: BlankCell[];
   diagnostics: TagDiagnostic[];
 }
 
@@ -280,7 +302,7 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
     else diagnostics.push(warn('bad-rot', `rot "${rot}" is not 0, 90, 180 or 270`));
   }
   const sides: Record<PinSide, { pin: PinSpec; rank: number; order: number }[]> = { n: [], e: [], s: [], w: [] };
-  model.pins.forEach((pin, order) => {
+  model.pins.filter((pin) => !pin.blank).forEach((pin, order) => {
     const placed = sideAndOrder(pin, opts.pins?.[pin.name]?.type);
     let side = placed.side;
     for (let i = 0; i < turns; i++) side = ROTATE[side];
@@ -328,9 +350,9 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
       y += PIN_CELL_H + PIN_GAP;
     }
   }
-  const order = new Map(model.pins.map((p, i) => [p.name, i]));
+  const order = new Map(model.pins.filter((p) => !p.blank).map((p, i) => [p.name, i]));
   pins.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
-  return { mode: 'edge', w: insetL + bodyW + insetR, h: insetT + bodyH + insetB, body, pins, hidden: [], diagnostics };
+  return { mode: 'edge', w: insetL + bodyW + insetR, h: insetT + bodyH + insetB, body, pins, hidden: [], blanks: [], diagnostics };
 }
 
 function layoutGrid(
@@ -343,17 +365,24 @@ function layoutGrid(
 ): PinBoxLayout {
   const cells = cols * rows;
   const shown = model.pins.slice(0, cells);
-  const hidden = model.pins.slice(cells).map((p) => p.name);
+  const hidden = model.pins.slice(cells).filter((p) => !p.blank).map((p) => p.name);
   if (hidden.length) diagnostics.push(warn('grid-full', `grid ${cols}x${rows} has no cell for ${hidden.length} pin${hidden.length === 1 ? '' : 's'}`));
-  const cellW = shown.reduce((max, p) => Math.max(max, pinCellWidth(labelOf(p.name))), PIN_CELL_MIN_W);
+  const cellW = shown.reduce((max, p) => Math.max(max, p.blank ? 0 : pinCellWidth(labelOf(p.name))), PIN_CELL_MIN_W);
   const w = PIN_GAP + cols * (cellW + PIN_GAP);
   const h = PIN_GAP + rows * (PIN_CELL_H + PIN_GAP);
-  const pins: PlacedPin[] = shown.map((p, i) => {
+  const pins: PlacedPin[] = [];
+  const blanks: BlankCell[] = [];
+  shown.forEach((p, i) => {
     const x = PIN_GAP + (i % cols) * (cellW + PIN_GAP);
     const y = PIN_GAP + Math.floor(i / cols) * (PIN_CELL_H + PIN_GAP);
-    return { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name) };
+    if (p.blank) {
+      blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
+      return;
+    }
+    pins.push({ name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name) });
   });
-  return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, diagnostics };
+  if (pins[0]) pins[0].pin1 = true;
+  return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, blanks, diagnostics };
 }
 
 /**
@@ -364,7 +393,7 @@ export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataF
   const owner = node.writtenId ? data.get(node.writtenId) : undefined;
   const pins: Record<string, Record<string, string>> = {};
   const jumps: Record<string, string[]> = {};
-  const names = new Set(model.pins.map((p) => p.name));
+  const names = new Set(model.pins.filter((p) => !p.blank).map((p) => p.name));
   for (const pin of model.pins) {
     const rec = node.writtenId ? data.get(pinAnchor(node.writtenId, pin.name)) : undefined;
     if (rec) pins[pin.name] = rec;
@@ -382,7 +411,7 @@ export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataF
 /** The laid-out pin box for a node with `<p:>`, or null. */
 export function nodePinBox(node: OutlineNode, doc: Pick<OutlineFoldDoc, 'trailer'>, data?: DataFields): PinBoxLayout | null {
   const p = nodePinout(node);
-  if (!p || !p.model.pins.length) return null;
+  if (!p || !p.model.pins.some((pin) => !pin.blank)) return null;
   const box = layoutPinBox(p.model, pinBoxOptions(node, p.model, data ?? readDataFields(doc)));
   return { ...box, diagnostics: [...p.diagnostics, ...box.diagnostics] };
 }
@@ -398,13 +427,17 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
   const parts: string[] = [];
   parts.push(`<g class="map-pin-box map-pin-${box.mode}" transform="translate(${x} ${y})">`);
   parts.push(`<rect class="map-pin-body" x="${box.body.x}" y="${box.body.y}" width="${box.body.w}" height="${box.body.h}" rx="3" ry="3"/>`);
+  for (const b of box.blanks) {
+    parts.push(`<rect class="map-pin-blank" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="2" ry="2"/>`);
+  }
   for (const p of box.pins) {
     const anchor = opts.owner ? pinAnchor(opts.owner, p.name) : '';
     const hot = !!anchor && anchor === opts.hot;
     const label = p.jumps.length ? `${p.name} →` : p.name;
     const tip = [anchor || p.name, p.role !== p.name ? p.role : '', ...p.jumps.map((j) => `→ ${j}`)].filter(Boolean).join('\n');
     const cls = `map-pin map-pin-${p.side}${p.jumps.length ? ' is-wired' : ''}${hot ? ' is-hot' : ''}`;
-    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/><text class="map-pin-label" x="${p.x + p.w / 2}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>`;
+    const one = p.pin1 ? `<circle class="map-pin-one" cx="${p.x + 4}" cy="${p.y + 4}" r="1.8"/>` : '';
+    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${one}<text class="map-pin-label" x="${p.x + p.w / 2}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>`;
     const attrs = `data-pin="${escXml(p.name)}"${anchor ? ` data-pin-anchor="${escXml(anchor)}"` : ''}`;
     if (p.jumps.length) {
       parts.push(`<g class="${cls} map-jump-hit" ${attrs} data-jump="${escXml(p.jumps[0]!)}" cursor="pointer"><title>${escXml(tip)}</title>${cell}</g>`);

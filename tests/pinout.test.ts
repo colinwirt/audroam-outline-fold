@@ -173,3 +173,71 @@ describe('pin box layout', () => {
     expect(nodePinBox(km, doc)).toEqual(nodePinBox(km, doc));
   });
 });
+
+describe('grid headers and blank cells', () => {
+  const cellOf = (box: PinBoxLayout, name: string) => box.pins.find((p) => p.name === name)!;
+
+  it('a 4x2 grid lays a 2x4 header out as two rows of four in written order', () => {
+    const box = layoutPinBox(parsePinout('gnd,io2,io0,rxd,txd,en,rst,vcc').model, { owner: { grid: '4x2' } });
+    expect(box.mode).toBe('grid');
+    const top = ['gnd', 'io2', 'io0', 'rxd'].map((n) => cellOf(box, n));
+    const bottom = ['txd', 'en', 'rst', 'vcc'].map((n) => cellOf(box, n));
+    for (const row of [top, bottom]) {
+      for (let i = 1; i < row.length; i++) {
+        expect(row[i]!.y).toBe(row[0]!.y);
+        expect(row[i]!.x).toBeGreaterThan(row[i - 1]!.x);
+      }
+    }
+    expect(bottom[0]!.y).toBeGreaterThan(top[0]!.y);
+    expect(bottom.map((p) => p.x)).toEqual(top.map((p) => p.x));
+    expect(box.pins.filter((p) => p.pin1).map((p) => p.name)).toEqual(['gnd']);
+    const svg = pinBoxSvg(box, 0, 0, { owner: 'hdr4' });
+    expect(svg.match(/map-pin-one/g)).toHaveLength(1);
+    expect(svg.indexOf('map-pin-one')).toBeGreaterThan(svg.indexOf('data-pin="gnd"'));
+  });
+
+  it('`-` is a blank cell: it takes its place in the grid and is not a pin', () => {
+    const parsed = parsePinout('p1,-,p3,p4,-,-,p7');
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.model.pins.filter((p) => p.blank)).toHaveLength(3);
+    const box = layoutPinBox(parsed.model, { owner: { grid: '3x3' } });
+    expect(box.pins.map((p) => p.name)).toEqual(['p1', 'p3', 'p4', 'p7']);
+    expect(box.blanks).toHaveLength(3);
+    const p1 = cellOf(box, 'p1');
+    const p3 = cellOf(box, 'p3');
+    expect(p3.y).toBe(p1.y);
+    expect(box.blanks[0]!.y).toBe(p1.y);
+    expect(box.blanks[0]!.x).toBeGreaterThan(p1.x);
+    expect(box.blanks[0]!.x).toBeLessThan(p3.x);
+    expect(cellOf(box, 'p7').x).toBe(p1.x);
+    const svg = pinBoxSvg(box, 0, 0);
+    expect(svg.match(/class="map-pin-blank"/g)).toHaveLength(3);
+    expect(svg).not.toContain('data-pin="-"');
+  });
+
+  it('blank cells are not counted, anchored or jumped to, and the tag is written back as written', () => {
+    const text = ['- Carrier <p:a1,-,a3,-,b1,b2> <a:car1>', '  - - <r:led1>', '', '--- data ---', 'car1/grid: 2x3', '---', ''].join('\n');
+    const doc = parse(text);
+    const car = doc.nodes[0]!;
+    expect(serialize(doc)).toBe(text);
+    expect([...pinAnchors(doc).keys()]).toEqual(['car1.a1', 'car1.a3', 'car1.b1', 'car1.b2']);
+    expect(tagSummaries(defaultTagRegistry, car, doc).map((s) => s.text)).toEqual(['4 pins: a1 · a3 · b1 · b2']);
+    const box = nodePinBox(car, doc)!;
+    expect(box.pins.every((p) => p.jumps.length === 0)).toBe(true);
+    expect(box.blanks).toHaveLength(2);
+  });
+
+  it('edge mode leaves out `-` items and marks no pin 1', () => {
+    const box = layoutPinBox(parsePinout('a@n,-,b@s').model);
+    expect(box.mode).toBe('edge');
+    expect(box.pins.map((p) => p.name)).toEqual(['a', 'b']);
+    expect(box).toEqual(layoutPinBox(parsePinout('a@n,b@s').model));
+    expect(pinBoxSvg(box, 0, 0)).not.toContain('map-pin-one');
+  });
+
+  it('a grid with no blanks keeps its cells where they were', () => {
+    const box = layoutPinBox(parsePinout('h1..6').model, { owner: { grid: '2x3' } });
+    expect(box.blanks).toEqual([]);
+    expect(box.pins.map((p) => [p.x, p.y])).toEqual([[4, 4], [29, 4], [4, 24], [29, 24], [4, 44], [29, 44]]);
+  });
+});
