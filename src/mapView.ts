@@ -193,6 +193,7 @@ import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } f
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
+import { pinWires, pinWiresSvg, type WirePort } from './pinWires.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -1242,6 +1243,49 @@ function withThumb(measured: PillSize, thumb: ThumbSpec): PillSize {
 
 /** Inset of a pin box from the pill edges. */
 export const PIN_BOX_PAD = 10;
+
+/**
+ * Pin ports of one drawn pin box, as data for the wire layer. Read back from the
+ * painted SVG so wires use the positions the pins were drawn at.
+ */
+function pinPortsMarkup(box: PinBoxLayout, owner: string, bx: number, by: number): string {
+  const rows = [...new Set(box.pins.filter((p) => p.side === 'grid').map((p) => p.y))].sort((a, b) => a - b);
+  const ports = box.pins.map((p) => ({
+    a: `${owner}.${p.name}`,
+    x: bx + p.port.x,
+    y: by + p.port.y,
+    s: p.side,
+    c: [bx + p.x, by + p.y, p.w, p.h],
+    r: rows.indexOf(p.y),
+  }));
+  const data = JSON.stringify({ b: [bx, by, box.w, box.h], p: ports }).replace(/&/g, '&amp;').replace(/'/g, '&#39;').replace(/</g, '&lt;');
+  return `<g class="map-pin-ports" data-ports='${data}'/>`;
+}
+
+function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
+  const groups = [...svg.querySelectorAll<SVGGElement>('.map-pin-ports')];
+  if (!groups.length) return '';
+  const ports = new Map<string, WirePort>();
+  const pills: { x: number; y: number; w: number; h: number }[] = [];
+  for (const g of groups) {
+    const node = g.closest('.map-node');
+    const pillEl = node?.querySelector<SVGGraphicsElement>(':scope > rect.map-pill');
+    if (!pillEl) continue;
+    const pill = { x: Number(pillEl.getAttribute('x')), y: Number(pillEl.getAttribute('y')), w: Number(pillEl.getAttribute('width')), h: Number(pillEl.getAttribute('height')) };
+    pills.push(pill);
+    const data = JSON.parse(g.getAttribute('data-ports') ?? '{}') as { b: number[]; p: { a: string; x: number; y: number; s: WirePort['side']; c: number[] }[] };
+    const grid = { x: data.b[0]!, y: data.b[1]!, w: data.b[2]!, h: data.b[3]! };
+    for (const p of data.p) {
+      if (!ports.has(p.a)) ports.set(p.a, { anchor: p.a, x: p.x, y: p.y, side: p.s, cell: { x: p.c[0]!, y: p.c[1]!, w: p.c[2]!, h: p.c[3]! }, grid, pill });
+    }
+  }
+  for (const el of svg.querySelectorAll<SVGGraphicsElement>('.map-node > rect.map-pill')) {
+    const pill = { x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) };
+    if (!pills.some((q) => q.x === pill.x && q.y === pill.y)) pills.push(pill);
+  }
+  return pinWiresSvg(pinWires(doc), ports, pills);
+}
+
 
 /** The pill grows to hold the pin box under the caption. */
 function withPinBox(measured: PillSize, pinBox: PinBoxLayout): PillSize {
@@ -6317,6 +6361,7 @@ export function createMapView(
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
       ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot }) : ''}
+      ${pinBox && n.writtenId ? pinPortsMarkup(pinBox, n.writtenId, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD) : ''}
       ${timeLeaf ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;
         },
@@ -6391,6 +6436,9 @@ export function createMapView(
         ${nodeSvg}
       </g>
     </svg>`;
+    const viewport = host.querySelector('#mapViewport');
+    const wires = viewport ? wireLayerSvg(host.querySelector('svg.map-svg')!, doc) : '';
+    if (viewport && wires) viewport.insertAdjacentHTML('beforeend', wires);
     for (const el of overlays) host.appendChild(el);
     if (nodeMenu) nodeEl(nodeMenu.key)?.setAttribute('data-node-menu-open', 'true');
     if (nodeMenu && nodeMenuFocus >= 0) {

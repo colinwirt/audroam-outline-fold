@@ -585,8 +585,8 @@
   pointer-events: none;
 }
 .map-pin.is-wired .map-pin-cell {
-  fill: var(--map-accent);
-  fill-opacity: 0.18;
+  fill: #dbe6f5;
+  fill-opacity: 1;
 }
 .map-pin.is-wired:hover .map-pin-cell {
   fill-opacity: 0.32;
@@ -1870,4 +1870,33 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   border: 1px solid var(--gold);
   border-radius: 10px;
   font: 14px/1.2 var(--of-font);
+}
+
+/* Pin wires: coloured links between pin ports, each with its colour name. */
+.map-pin-wire {
+  fill: none;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.map-pin-wire-halo {
+  fill: none;
+  stroke: var(--map-bg);
+  stroke-width: 4;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.map-pin-wire-halo.is-light {
+  stroke: #e7ecf1;
+}
+.map-pin-wire-halo.is-dark {
+  stroke: #1d2a36;
+}
+.map-pin-wire-label {
+  fill: var(--map-node-text);
+  stroke: var(--map-bg);
+  stroke-width: 3;
+  paint-order: stroke;
+  font-family: var(--of-font);
+  font-size: 10px;
 }

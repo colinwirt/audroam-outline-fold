@@ -1,6 +1,7 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import type { TagDiagnostic, TagPlugin } from './tagPlugins.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
+import { pinColours, pinWires } from './pinWires.js';
 
 /**
  * `<p:…>` pinout tag. Grammar:
@@ -209,6 +210,8 @@ export interface PinBoxOptions {
   pins?: Record<string, Record<string, string>>;
   /** Jump targets per pin name, drawn as a chip on the pin. */
   jumps?: Record<string, string[]>;
+  /** Wire colour name per pin name, written on the pin. */
+  colours?: Record<string, string>;
 }
 
 export interface PlacedPin {
@@ -225,6 +228,8 @@ export interface PlacedPin {
   jumps: string[];
   /** The first pin of a grid, marked as pin 1. */
   pin1?: true;
+  /** Colour name of the wire on this pin, or empty. */
+  colour: string;
 }
 
 /** An empty grid cell left by a `-` placeholder, in box coordinates. */
@@ -287,11 +292,12 @@ function sideAndOrder(pin: PinSpec, type: string | undefined): { side: PinSide; 
 export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinBoxLayout {
   const diagnostics: TagDiagnostic[] = [];
   const jumpsOf = (name: string) => opts.jumps?.[name] ?? [];
-  const labelOf = (name: string) => (jumpsOf(name).length ? `${name} →` : name);
+  const colourOf = (name: string) => opts.colours?.[name] ?? '';
+  const labelOf = (name: string) => `${name}${jumpsOf(name).length ? ' →' : ''}${colourOf(name) ? ` ${colourOf(name)}` : ''}`;
   const grid = opts.owner?.grid?.trim();
   if (grid) {
     const m = /^(\d{1,3})\s*[x×]\s*(\d{1,3})$/i.exec(grid);
-    if (m && Number(m[1]) > 0 && Number(m[2]) > 0) return layoutGrid(model, Number(m[1]), Number(m[2]), labelOf, jumpsOf, diagnostics);
+    if (m && Number(m[1]) > 0 && Number(m[2]) > 0) return layoutGrid(model, Number(m[1]), Number(m[2]), labelOf, jumpsOf, diagnostics, colourOf);
     diagnostics.push(warn('bad-grid', `grid "${grid}" is not columns x rows, e.g. 2x8`));
   }
   let turns = 0;
@@ -330,7 +336,7 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   const put = (pin: PinSpec, side: PinSide, x: number, y: number, w: number) => {
     const port =
       side === 'n' ? { x: x + w / 2, y } : side === 's' ? { x: x + w / 2, y: y + PIN_CELL_H } : side === 'w' ? { x, y: y + half } : { x: x + w, y: y + half };
-    pins.push({ name: pin.name, role: pin.role, x, y, w, h: PIN_CELL_H, side, port, jumps: jumpsOf(pin.name) });
+    pins.push({ name: pin.name, role: pin.role, x, y, w, h: PIN_CELL_H, side, port, jumps: jumpsOf(pin.name), colour: colourOf(pin.name) });
   };
   for (const side of ['n', 's'] as const) {
     let x = body.x + (bodyW - rowW(sides[side])) / 2;
@@ -362,6 +368,7 @@ function layoutGrid(
   labelOf: (name: string) => string,
   jumpsOf: (name: string) => string[],
   diagnostics: TagDiagnostic[],
+  colourOf: (name: string) => string,
 ): PinBoxLayout {
   const cells = cols * rows;
   const shown = model.pins.slice(0, cells);
@@ -379,7 +386,7 @@ function layoutGrid(
       blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
       return;
     }
-    pins.push({ name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name) });
+    pins.push({ name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name) });
   });
   if (pins[0]) pins[0].pin1 = true;
   return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, blanks, diagnostics };
@@ -389,7 +396,7 @@ function layoutGrid(
  * Data-block fields and pin jumps for a pin box owner. Jumps come from the owner's
  * written child lines whose caption is a pin name or whose id is `owner.pin`.
  */
-export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataFields): PinBoxOptions {
+export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataFields, colourNames?: ReadonlyMap<string, string>): PinBoxOptions {
   const owner = node.writtenId ? data.get(node.writtenId) : undefined;
   const pins: Record<string, Record<string, string>> = {};
   const jumps: Record<string, string[]> = {};
@@ -405,14 +412,22 @@ export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataF
     const targets = (c.links ?? []).filter((l) => l.kind === 'jump').map((l) => l.target);
     if (targets.length) jumps[pin] = [...(jumps[pin] ?? []), ...targets];
   }
-  return { ...(owner ? { owner } : {}), pins, jumps };
+  const colours: Record<string, string> = {};
+  if (node.writtenId && colourNames) {
+    for (const pin of names) {
+      const c = colourNames.get(pinAnchor(node.writtenId, pin));
+      if (c) colours[pin] = c;
+    }
+  }
+  return { ...(owner ? { owner } : {}), pins, jumps, colours };
 }
 
 /** The laid-out pin box for a node with `<p:>`, or null. */
-export function nodePinBox(node: OutlineNode, doc: Pick<OutlineFoldDoc, 'trailer'>, data?: DataFields): PinBoxLayout | null {
+export function nodePinBox(node: OutlineNode, doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data?: DataFields): PinBoxLayout | null {
   const p = nodePinout(node);
   if (!p || !p.model.pins.some((pin) => !pin.blank)) return null;
-  const box = layoutPinBox(p.model, pinBoxOptions(node, p.model, data ?? readDataFields(doc)));
+  const fields = data ?? readDataFields(doc);
+  const box = layoutPinBox(p.model, pinBoxOptions(node, p.model, fields, pinColours(pinWires(doc, fields))));
   return { ...box, diagnostics: [...p.diagnostics, ...box.diagnostics] };
 }
 
@@ -433,7 +448,7 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
   for (const p of box.pins) {
     const anchor = opts.owner ? pinAnchor(opts.owner, p.name) : '';
     const hot = !!anchor && anchor === opts.hot;
-    const label = p.jumps.length ? `${p.name} →` : p.name;
+    const label = `${p.name}${p.jumps.length ? ' →' : ''}${p.colour ? ` ${p.colour}` : ''}`;
     const tip = [anchor || p.name, p.role !== p.name ? p.role : '', ...p.jumps.map((j) => `→ ${j}`)].filter(Boolean).join('\n');
     const cls = `map-pin map-pin-${p.side}${p.jumps.length ? ' is-wired' : ''}${hot ? ' is-hot' : ''}`;
     const one = p.pin1 ? `<circle class="map-pin-one" cx="${p.x + 4}" cy="${p.y + 4}" r="1.8"/>` : '';
