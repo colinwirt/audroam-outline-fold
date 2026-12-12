@@ -24,7 +24,7 @@ describe('trailer block edit ranges', () => {
       expect(body.split('\n').some((l) => l.trim() === '---')).toBe(false);
     }
     expect(note.text.slice(blocks[3]!.bodyFrom, blocks[3]!.bodyTo)).toBe(
-      'net.5v/colour: orange\nnet.5v/pins: sup.v_out reg.v_in\nnet.gnd/colour: black\nnet.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out\n',
+      'net.5v/colour: orange\nnet.5v/pins: sup.v_out reg.v_in\nnet.3v3/colour: red\nnet.3v3/pins: reg.v_out ld1.vcc\nnet.gnd/colour: black\nnet.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out ld1.gnd\n',
     );
   });
 

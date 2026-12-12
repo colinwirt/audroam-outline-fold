@@ -45,9 +45,11 @@ export interface TrailingPillsNote {
 export function trailingPillsNote(ctLines = 400): TrailingPillsNote {
   const outline = [
     '- Bench rig <id:rig>',
-    '  - Supply <id:sup>',
+    '  - Supply <p:v_out@e,gnd@e> <id:sup>',
     '  - Regulator <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <a:reg>',
     '  - Logger notes <enc:k1> <id:vault>',
+    '  - 3.3V Load <p:vcc@w,gnd@w> <id:ld1>',
+    '  - Meter <p:v@w,gnd@w> <id:mtr>',
     '  - Spare parts',
   ].join('\n');
   const ct = fakeBase64Lines(ctLines, 64, 7);
@@ -86,8 +88,10 @@ export function trailingPillsNote(ctLines = 400): TrailingPillsNote {
       '--- data ---',
       'net.5v/colour: orange',
       'net.5v/pins: sup.v_out reg.v_in',
+      'net.3v3/colour: red',
+      'net.3v3/pins: reg.v_out ld1.vcc',
       'net.gnd/colour: black',
-      'net.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out',
+      'net.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out ld1.gnd',
       '---',
     ]],
   ] as const;

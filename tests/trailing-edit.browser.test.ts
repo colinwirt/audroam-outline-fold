@@ -37,16 +37,16 @@ describe('editing open plain trailing blocks (real editor, invented note)', () =
     const page = await open();
     await pill(page, 'Data').click();
     await caretAtEndOf(page, 'net.5v/pins');
-    await page.keyboard.type(' reg.v_out');
+    await page.keyboard.type(' mtr.v');
     await page.keyboard.press('Enter');
     await page.keyboard.type('net.tx/colour: green');
     const text = await editorText(page);
-    expect(text).toContain('net.5v/pins: sup.v_out reg.v_in reg.v_out');
+    expect(text).toContain('net.5v/pins: sup.v_out reg.v_in mtr.v');
     expect(text).toContain('net.tx/colour: green');
     const saved = await savedText(page);
-    expect(saved).toContain('net.5v/pins: sup.v_out reg.v_in reg.v_out');
+    expect(saved).toContain('net.5v/pins: sup.v_out reg.v_in mtr.v');
     const fields = readDataFields(parse(saved));
-    expect(fields.get('net.5v')?.pins).toBe('sup.v_out reg.v_in reg.v_out');
+    expect(fields.get('net.5v')?.pins).toBe('sup.v_out reg.v_in mtr.v');
     expect(fields.get('net.tx')?.colour).toBe('green');
     expect(await expanded(page)).toEqual({ Payloads: 'false', Keyring: 'false', Layout: 'false', Data: 'true' });
   }, 60_000);
@@ -67,7 +67,7 @@ describe('editing open plain trailing blocks (real editor, invented note)', () =
     const saved = await savedText(page);
     expect(saved).toContain('w: 249');
     expect(saved).toContain('--- data ---');
-    expect(saved).toContain('net.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out');
+    expect(saved).toContain('net.gnd/pins: sup.gnd reg.gnd_in reg.gnd_out ld1.gnd');
     expect(() => parse(saved)).not.toThrow();
   }, 60_000);
 
@@ -156,8 +156,8 @@ describe('editing open plain trailing blocks (real editor, invented note)', () =
     await pill(page, 'Data').click();
     await pill(page, 'Keyring').click();
     await caretAtEndOf(page, 'net.gnd/pins');
-    await page.keyboard.type(' reg.gnd_out');
-    expect(await editorText(page)).toContain('reg.gnd_in reg.gnd_out reg.gnd_out');
+    await page.keyboard.type(' ld1.gnd');
+    expect(await editorText(page)).toContain('reg.gnd_in reg.gnd_out ld1.gnd ld1.gnd');
     expect(await expanded(page)).toEqual({ Payloads: 'false', Keyring: 'true', Layout: 'false', Data: 'true' });
   }, 60_000);
 });
