@@ -1,8 +1,39 @@
 # Changelog
 
-## Unreleased
+## 0.7.18 — 2026-12-12
 
-Ids may contain `.`: `<id:W4.1>`, `<a:EES1.W4.1>`, `<r:3bus1.p1>`, `[pin](#id:3bus1.p1)`.
+Pinout boxes on the Map: `<p:>` lists a part's pins, a trailing `--- data ---` block lays them out and wires them together in colour, and ids may contain `.`.
+
+Pin boxes
+
+- Tag plugins: `createTagRegistry` registers plugins for trailing colon tags. `parse` reads a registered tag into `node.tags`, kept exactly as written, and `serialize` writes it back in the same place on the line. `ParseOptions.tags` picks the registry; the default reads `<p:>`. A tag with no plugin stays caption text.
+- `<p:>` pinouts: `<p:role=p1..4@n,gnd=g1@s,d5>` lists pins with optional roles, ranges and edges (`n e s w ne nw se sw`). Bad items give warnings (`parsePinout`, `pinoutDiagnostics`) and the tag is still kept as written.
+- Pins are addressable as `owner.pin` (`<r:km1.d2>`) when the line has a written id. These anchors are derived (`pinAnchors`); they are never written into the text, and a written id with the same name wins.
+- Map: a node with `<p:>` is a box with the caption on top and the pins on its edges. A child line named after a pin with an `<r:>` jump makes that pin a jump chip. A jump to `owner.pin` focuses the owner and highlights the pin.
+- Outline: the tag shows as a summary chip (`5 pins: passthrough 4 · gnd`) and a jump to a pin lands on its owner.
+- A `<p:>` placed after the id no longer hides the id, and one placed before `<kind:>` no longer hides the kind.
+
+Layout keys in the `--- data ---` block (read only, kept byte for byte)
+
+- `owner/rot` turns the box by 0, 90, 180 or 270 degrees.
+- `owner/grid` lays the pins out as a grid of columns by rows, so `esp1/grid: 4x2` draws a 2x4 header in list order. A lone `-` in the pin list leaves a cell blank: it draws a dashed empty cell and is not counted as a pin, an anchor or a jump target. The first pin of a grid carries a small dot.
+- `owner.pin/type` sets a KiCad pin type: power on top, ground at the bottom, inputs left, others right.
+
+Coloured wires
+
+- `net.<name>/pins` lists pin anchors (`bus1.tx esp1.rx`) and `net.<name>/colour` names the wire colour: red, black, green, yellow, orange, blue, white, grey, purple, brown, or a `#rgb` / `#rrggbb` value. A net draws an orthogonal line between its pin ports.
+- A pin-to-pin `<r:>` jump that no net joins draws a wire too. It takes the colour of a net that holds both its pins.
+- Each wire carries its colour name, and its net name when that differs, as a label on the line. Pins on a coloured net show the colour name after the pin label, and jump chips carry it too. Black wires get a light outline and white wires a dark one, so both read on either theme.
+
+Column routing
+
+- Boards nested under one another sit in columns from left to right, so a chain of parts reads in signal order. A wire between neighbouring columns runs straight from port to port.
+- A wire that skips a column passes over or under the boards between. By default it goes below when both ends sit in the lower half of their boards, above when both sit in the upper half, and the shorter way otherwise. `net.<name>/route: top` or `bottom` sets the side.
+- Wires step around the fold handles instead of crossing them.
+
+Ids with dots
+
+`<id:W4.1>`, `<a:EES1.W4.1>`, `<r:3bus1.p1>` and `[pin](#id:3bus1.p1)` are read as ids.
 
 - A written id, anchor or jump target is a letter or digit, then letters, digits, `_`, `-` or `.` (the of4 anchor rule, exported as `ID_CHARS` and `ID_PATTERN`). Before, a tag with a dot in its value was not read and stayed caption text.
 - The same rule applies to layout and payload keys, `cleanIds`, text merge, task chrome and Copy jump.
