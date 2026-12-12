@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+Text editor
+
+- Each trailing block (payloads, keyring, layout, data and any other) gets its own pill in place of the single combined pill. Opening one shows only that block, so a long sealed payload no longer opens the others with it. Every block stays read-only and the note text is unchanged. Open state is per editor and is not saved.
+
 ## 0.7.18 — 2026-12-12
 
 Pinout boxes on the Map: `<p:>` lists a part's pins, a trailing `--- data ---` block lays them out and wires them together in colour, and ids may contain `.`.

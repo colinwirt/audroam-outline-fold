@@ -9,8 +9,8 @@
  *   on the child doc, Save & re-seal / Lock / Remove seal). Plaintext never enters the
  *   main document, its undo history or the textarea.
  * - The zone wraps at the layout's `autoWidth:` (`autoWrapCh`), read live from `autoWidth()`.
- * - The locked trailer (payloads, keyring, layout…) stays in the note. It is hidden behind
- *   one pill until opened, and an open trailer is read-only.
+ * - The locked trailer (payloads, keyring, layout…) stays in the note. Each of its blocks is
+ *   hidden behind its own pill until opened, and an open block is read-only.
  * - `setRegions()` still accepts host block widgets (e.g. notes) keyed by a line substring.
  */
 import { outlineKeys } from './outlineKeys.js';
@@ -27,6 +27,7 @@ import { DEFAULT_WRAP_CH } from '../mapLabel.js';
 import type { RegionId } from '../hostApi.js';
 import type { OutlineDocHandle } from '../outlineDoc.js';
 import { dropUnattachedLayoutEntries } from '../textMerge.js';
+import { BLOCK_FENCE, BLOCK_HEADER, normalBlockName } from '../trailingBlocks.js';
 
 /** A host block widget placed after the first line containing `line`. */
 export interface HostRegion {
@@ -121,7 +122,6 @@ function hostRegionDeco(doc: Text, regions: HostRegion[]): DecorationSet {
 }
 
 const FENCE_RE = /(?:^|\n)---\s*(?:payloads|sealed|enc|keyring|keys|layout)\s*---/i;
-const FENCE_KIND_RE = /(?:^|\n)---\s*(payloads|sealed|enc|keyring|keys|layout)\s*---/gi;
 const FENCE_NAME: Record<string, string> = {
   payloads: 'Payloads',
   sealed: 'Sealed',
@@ -143,36 +143,73 @@ export function trailerFenceFrom(text: string): number {
   return text.charCodeAt(cut) === 10 ? cut + 1 : cut;
 }
 
-/** Pill label for the locked block, in the order the fences appear. Empty when there is none. */
-export function trailerLabel(text: string): string {
-  const from = trailerFenceFrom(text);
-  if (from >= text.length) return '';
-  const seen = new Set<string>();
-  const names: string[] = [];
-  for (const m of text.slice(from).matchAll(FENCE_KIND_RE)) {
-    const k = m[1]!.toLowerCase();
-    if (seen.has(k)) continue;
-    seen.add(k);
-    names.push(FENCE_NAME[k] ?? k);
-  }
-  return names.join(' · ');
+/** One block of the locked trailer, as it gets its own pill. */
+export interface TrailerBlock {
+  /** Header name and occurrence, so a pill keeps its state while the text around it changes. */
+  key: string;
+  label: string;
+  /** Start of the header line. */
+  from: number;
+  /** End of the block, including any blank lines before the next one. */
+  to: number;
 }
 
-const setTrailerOpen = StateEffect.define<boolean>();
+function blockLabel(name: string | null): string {
+  if (name === null) return 'Block';
+  return FENCE_NAME[name] ?? name.charAt(0).toUpperCase() + name.slice(1);
+}
 
-/** One pill for the whole locked trailer. Opening it does not change the note. */
+/** The blocks of the locked trailer in document order. Empty when the note has none. */
+export function trailerBlocks(text: string): TrailerBlock[] {
+  const start = trailerFenceFrom(text);
+  if (start >= text.length) return [];
+  const heads: { name: string | null; from: number }[] = [];
+  let inside = false;
+  let pos = start;
+  for (const line of text.slice(start).split('\n')) {
+    const header = BLOCK_HEADER.exec(line);
+    if (header) {
+      heads.push({ name: normalBlockName(header[1]!), from: pos });
+      inside = true;
+    } else if (BLOCK_FENCE.test(line)) {
+      if (!inside) heads.push({ name: null, from: pos });
+      inside = !inside;
+    }
+    pos += line.length + 1;
+  }
+  if (!heads.length || heads[0]!.from !== start) heads.unshift({ name: null, from: start });
+  const seen = new Map<string, number>();
+  return heads.map((h, i) => {
+    const id = h.name ?? '';
+    const n = seen.get(id) ?? 0;
+    seen.set(id, n + 1);
+    return {
+      key: `${id}#${n}`,
+      label: blockLabel(h.name),
+      from: h.from,
+      to: i + 1 < heads.length ? heads[i + 1]!.from - 1 : text.length,
+    };
+  });
+}
+
+const setBlockOpen = StateEffect.define<{ key: string; open: boolean }>();
+
+/** One pill per trailer block. Opening one does not change the note or the other pills. */
 class TrailerPill extends WidgetType {
-  constructor(readonly label: string, readonly open: boolean) { super(); }
-  eq(o: TrailerPill): boolean { return o.label === this.label && o.open === this.open; }
-  get estimatedHeight(): number { return 28; }
+  constructor(readonly key: string, readonly label: string, readonly open: boolean) { super(); }
+  eq(o: TrailerPill): boolean { return o.key === this.key && o.label === this.label && o.open === this.open; }
+  get estimatedHeight(): number { return 32; }
   toDOM(view: EditorView): HTMLElement {
+    const row = document.createElement('div');
+    row.className = 'of-trailer-row';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'of-trailer-pill';
+    btn.dataset.block = this.key;
     btn.setAttribute('aria-expanded', this.open ? 'true' : 'false');
     btn.title = this.open
-      ? 'Hide the locked block. The note still stores it.'
-      : 'Show the locked block. It stays read-only.';
+      ? 'Hide this block. The note still stores it.'
+      : 'Show this block. It stays read-only.';
     const mark = document.createElement('span');
     mark.setAttribute('aria-hidden', 'true');
     mark.textContent = this.open ? '\u25be' : '\u25b8';
@@ -184,46 +221,45 @@ class TrailerPill extends WidgetType {
     btn.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const fence = trailerFenceFrom(view.state.doc.toString());
+      const block = trailerBlocks(view.state.doc.toString()).find((b) => b.key === this.key);
       const head = view.state.selection.main.head;
+      const inside = !!block && head >= block.from && head <= block.to;
       view.dispatch({
-        effects: setTrailerOpen.of(!this.open),
-        selection: this.open && head >= fence ? { anchor: fence } : undefined,
+        effects: setBlockOpen.of({ key: this.key, open: !this.open }),
+        selection: this.open && block && inside ? { anchor: block.from } : undefined,
       });
     });
-    return btn;
+    row.append(btn);
+    return row;
   }
   ignoreEvent(): boolean { return true; }
 }
 
-function trailerBlock(doc: Text): { from: number; label: string } | null {
-  const text = doc.toString();
-  const from = trailerFenceFrom(text);
-  if (from >= doc.length) return null;
-  const line = doc.lineAt(from);
-  if (line.from !== from) return null;
-  if (!/^---\s*(?:payloads|sealed|enc|keyring|keys|layout)\s*---/i.test(line.text)) return null;
-  return { from, label: trailerLabel(text) || 'Locked' };
-}
-
-function trailerDeco(doc: Text, open: boolean): DecorationSet {
-  const block = trailerBlock(doc);
-  if (!block) return Decoration.none;
-  const pill = new TrailerPill(block.label, open);
-  if (!open) {
-    return Decoration.set([Decoration.replace({ widget: pill, block: true }).range(block.from, doc.length)]);
+function trailerDeco(doc: Text, open: ReadonlySet<string>): DecorationSet {
+  const ranges = [];
+  for (const b of trailerBlocks(doc.toString())) {
+    const shown = open.has(b.key);
+    const pill = new TrailerPill(b.key, b.label, shown);
+    if (!shown) {
+      ranges.push(Decoration.replace({ widget: pill, block: true }).range(b.from, b.to));
+    } else {
+      ranges.push(Decoration.widget({ widget: pill, block: true, side: -1 }).range(b.from));
+      ranges.push(Decoration.mark({ class: 'of-trailer-locked' }).range(b.from, b.to));
+    }
   }
-  return Decoration.set([
-    Decoration.widget({ widget: pill, block: true, side: -1 }).range(block.from),
-    Decoration.mark({ class: 'of-trailer-locked' }).range(block.from, doc.length),
-  ]);
+  return Decoration.set(ranges, true);
 }
 
-const trailerFold = StateField.define<{ open: boolean; deco: DecorationSet }>({
-  create: (s) => ({ open: false, deco: trailerDeco(s.doc, false) }),
+const trailerFold = StateField.define<{ open: ReadonlySet<string>; deco: DecorationSet }>({
+  create: (s) => ({ open: new Set(), deco: trailerDeco(s.doc, new Set()) }),
   update(v, tr) {
     let open = v.open;
-    for (const e of tr.effects) if (e.is(setTrailerOpen)) open = e.value;
+    for (const e of tr.effects) {
+      if (!e.is(setBlockOpen)) continue;
+      const next = new Set(open);
+      if (e.value.open) next.add(e.value.key); else next.delete(e.value.key);
+      open = next;
+    }
     if (open !== v.open || tr.docChanged) return { open, deco: trailerDeco(tr.state.doc, open) };
     return v;
   },
@@ -345,9 +381,9 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
   }));
   if (opts.protectTrailer !== false) {
     ext.push(trailerFold);
-    // No vertical margin: CodeMirror measures a block widget with getBoundingClientRect.
+    // The row carries the gap between pills as padding: CodeMirror measures a block widget with getBoundingClientRect, which leaves margins out.
     ext.push(EditorView.baseTheme({
-      '& .cm-content > .of-trailer-pill': { marginTop: '0', marginBottom: '0' },
+      '.of-trailer-row': { padding: '2px 0' },
       '.of-trailer-pill': {
         display: 'inline-flex', alignItems: 'center', gap: '6px',
         margin: '0', padding: '2px 10px', minHeight: '28px',
