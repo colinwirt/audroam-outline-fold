@@ -21,7 +21,7 @@ import {
 /** @param {import('../../dist/index.js').OutlineNode[]} nodes @param {string} id */
 export function findNode(nodes, id) {
   for (const n of nodes) {
-    if (n.id === id) return n;
+    if (n.writtenId === id || n.sessionKey === id) return n;
     if (n.children?.length) {
       const hit = findNode(n.children, id);
       if (hit) return hit;
@@ -91,7 +91,7 @@ export async function tryUnlock({ getDoc, setDoc, id, revealed, refresh }) {
     attempt: async (pass) => {
       try { revealed[id] = await openWithPassphrase(getDoc(), id, pass); } catch { return false; }
       let doc = getDoc();
-      if (isCollapsed(doc, id)) doc = toggleFold(doc, id);
+      if (isCollapsed(doc, node.sessionKey)) doc = toggleFold(doc, node.sessionKey);
       setDoc(doc);
       refresh();
       return true;

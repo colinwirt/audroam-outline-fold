@@ -35,7 +35,7 @@ let saved = '';
 
 function findNode(nodes, id) {
   for (const n of nodes) {
-    if (n.id === id) return n;
+    if (n.writtenId === id) return n;
     const hit = n.children && findNode(n.children, id);
     if (hit) return hit;
   }

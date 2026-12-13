@@ -32,13 +32,15 @@ const labels = [];
 let halfWidth = 0;
 let depth = 0;
 
+/** The id a node is shown and unlocked by: its written id, else the session key. */
+const idOf = (n) => n.writtenId ?? n.sessionKey;
 const isLocked = (n) => n.flags?.includes('private') || n.flags?.includes('encrypted');
 
 /** Leaves take the next x slot; a parent sits over its first and last child. */
 function place(nodes, d, next, out) {
   const xs = [];
   for (const n of nodes) {
-    const open = n.children?.length && !(n.id && isCollapsed(doc, n.id));
+    const open = n.children?.length && !isCollapsed(doc, n.sessionKey);
     const kids = open ? place(n.children, d + 1, next, out) : null;
     const x = kids ? (kids[0] + kids[kids.length - 1]) / 2 : next.slot++ * SLOT;
     out.push({ n, x, d });
@@ -50,13 +52,13 @@ function place(nodes, d, next, out) {
 function labelFor(n) {
   const el = document.createElement('div');
   el.className = 'label';
-  el.dataset.id = n.id;
+  el.dataset.id = idOf(n);
   el.textContent = n.icon ? `${iconGlyph(n.icon)} ${n.title}` : n.title; // 0.5.18: the node icon slot
   let state = null;
   if (isLocked(n)) {
-    el.dataset.state = revealed[n.id] != null ? 'unlocked' : 'locked';
-    state = revealed[n.id] ?? '🔒 locked';
-  } else if (n.id && isCollapsed(doc, n.id)) {
+    el.dataset.state = revealed[idOf(n)] != null ? 'unlocked' : 'locked';
+    state = revealed[idOf(n)] ?? '🔒 locked';
+  } else if (isCollapsed(doc, n.sessionKey)) {
     state = '(+)';
   }
   if (state) {
@@ -105,14 +107,14 @@ function rebuild() {
   halfWidth = ((next.slot - 1) * SLOT) / 2;
   depth = Math.max(...rows.map((r) => r.d));
   for (const { n, x, d } of rows) {
-    const collapsed = n.id ? isCollapsed(doc, n.id) : false;
-    const color = isLocked(n) && revealed[n.id] == null ? 0x444444 : collapsed ? 0xc9a227 : 0x44aa99;
+    const collapsed = isCollapsed(doc, n.sessionKey);
+    const color = isLocked(n) && revealed[idOf(n)] == null ? 0x444444 : collapsed ? 0xc9a227 : 0x44aa99;
     const mesh = new THREE.Mesh(
       new THREE.SphereGeometry(0.28, 24, 16),
       new THREE.MeshStandardMaterial({ color, metalness: 0.3, roughness: 0.45 }),
     );
     mesh.position.set(x - halfWidth, -d * DY, -d * DZ);
-    mesh.userData.id = n.id;
+    mesh.userData.id = idOf(n);
     const label = labelFor(n);
     label.position.set(mesh.position.x, mesh.position.y - 0.35, mesh.position.z);
     scene.add(mesh, label);
@@ -135,7 +137,7 @@ renderer.domElement.addEventListener('pointerdown', (ev) => {
     void tryUnlock({ getDoc: () => doc, setDoc: (d) => (doc = d), id, revealed, refresh: rebuild });
     return;
   }
-  doc = toggleFold(doc, id);
+  doc = toggleFold(doc, node.sessionKey);
   rebuild();
 });
 

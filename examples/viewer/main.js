@@ -286,13 +286,13 @@ async function boot() {
   pageTitle.textContent = rootTitle + ' · Outline | Map';
   document.title = rootTitle + ' · @audroam/outline-fold';
 
-  if (!findNode(doc.nodes, 'root') && root?.id) {
-    focusId = root.id;
+  if (!findNode(doc.nodes, "root") && root) {
+    focusId = root.writtenId ?? root.sessionKey;
   }
 
   // Real seals only: each locked row opens with the reader's own passphrase
   // (empty card, autofill-friendly). Nothing is prefilled or shown.
-  const sealedIds = listSealed(doc.nodes).map((n) => n.id).filter(Boolean);
+  const sealedIds = listSealed(doc.nodes).map((n) => n.writtenId).filter(Boolean);
   if (sealedIds.length) {
     unlockHelp.hidden = false;
     sealBar.hidden = false;
