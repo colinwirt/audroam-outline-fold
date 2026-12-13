@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
 import type { TagDiagnostic } from './tagPlugins.js';
-import { nodePinout, pinAnchor } from './pinout.js';
+import { PIN_GAP, nodePinout, pinAnchor } from './pinout.js';
 
 /** A coloured connection on the Map: one net from the data block, or one <r:> jump between pins. */
 export interface PinWire {
@@ -11,7 +11,7 @@ export interface PinWire {
   colour: string;
   /** Pin anchors in path order. */
   pins: string[];
-  /** Side a column-skipping wire passes, from `net.<name>/route`; unset for the default. */
+  /** Side every pin of the net leaves by and a column-skipping wire passes, from `net.<name>/route`; unset for the default. */
   route?: BypassSide;
 }
 
@@ -173,8 +173,12 @@ function onOuterColumn(p: WirePort, facing: Facing): boolean {
   return facing === 'r' ? p.cell.x + p.cell.w >= p.grid.x + p.grid.w - 6 : p.cell.x <= p.grid.x + 6;
 }
 
-/** Whether a pin leaves over the top or under the bottom of its pill, or straight out of its side. */
-function exitOf(p: WirePort, facing: Facing): Exit {
+/**
+ * Whether a pin leaves over the top or under the bottom of its pill, or straight out of
+ * its side. A net with `route` set sends every pin of the net the way it names.
+ */
+function exitOf(p: WirePort, facing: Facing, route?: BypassSide): Exit {
+  if (route) return route === 'top' ? 'up' : 'down';
   if (p.side === 'n') return 'up';
   if (p.side === 's') return 'down';
   if (p.side === 'e') return facing === 'r' ? null : 'up';
@@ -185,22 +189,51 @@ function exitOf(p: WirePort, facing: Facing): Exit {
   return null;
 }
 
+const isTopRow = (p: WirePort) => p.cell.y <= p.grid.y + 6;
+const isBottomRow = (p: WirePort) => p.cell.y + p.cell.h >= p.grid.y + p.grid.h - 6;
+
+/** A grid pin that must cross other rows to reach the top or bottom of its pill. */
+function crossesRows(p: WirePort, kind: Exit): boolean {
+  return p.side === 'grid' && ((kind === 'up' && !isTopRow(p)) || (kind === 'down' && !isBottomRow(p)));
+}
+
 /**
  * Points from a pin out to the column gap on one side of its owner pill. The last
  * point sits just outside the pill on that side. Pins that leave over the top or
  * under the bottom run along a lane that is `lane` steps further out. A grid pin in
  * a middle row, away from the outer columns, leaves along the gap above its row.
+ * With `route`, the pin leaves that way whatever its place: a grid pin steps into the
+ * row gap, runs along the column gap at `vx` to the top or bottom lane, and a pin on a
+ * box edge goes round the side of its box when the route points away from it.
  */
-function lead(p: WirePort, facing: Facing, lane: number): Pt[] {
+function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?: number): Pt[] {
   const pill = p.pill;
   const outX = facing === 'r' ? pill.x + pill.w + STUB : pill.x - STUB;
   const top = pill.y - STUB - lane * LANE;
   const bottom = pill.y + pill.h + STUB + lane * LANE;
-  const kind = exitOf(p, facing);
+  const kind = exitOf(p, facing, route);
   const start = { x: p.x, y: p.y };
+  if (route && p.side !== 'grid' && kind) {
+    const y = kind === 'up' ? top : bottom;
+    const own = (kind === 'up' && p.side === 'n') || (kind === 'down' && p.side === 's');
+    if (own) return [start, { x: p.x, y }, { x: outX, y }];
+    if (p.side === 'e' || p.side === 'w') {
+      const edge = p.side === 'e' ? pill.x + pill.w + STUB : pill.x - STUB;
+      return [start, { x: edge, y: p.y }, { x: edge, y }, { x: outX, y }];
+    }
+    const near = p.side === 'n' ? pill.y - STUB / 2 : pill.y + pill.h + STUB / 2;
+    const side = facing === 'r' ? pill.x + pill.w + STUB / 2 : pill.x - STUB / 2;
+    return [start, { x: p.x, y: near }, { x: side, y: near }, { x: side, y }, { x: outX, y }];
+  }
   if (p.side === 'grid') {
     const cy = p.cell.y + p.cell.h / 2;
     const cx = p.cell.x + p.cell.w / 2;
+    if (route && vx !== undefined && crossesRows(p, kind)) {
+      const above = kind === 'up';
+      const gy = above ? p.cell.y - ROW_GAP : p.cell.y + p.cell.h + ROW_GAP;
+      const y = above ? top : bottom;
+      return [{ x: cx, y: above ? p.cell.y : p.cell.y + p.cell.h }, { x: cx, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
+    }
     if (kind === null && onOuterColumn(p, facing)) {
       const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
       return [{ x: edgeX, y: cy }, { x: outX, y: cy }];
@@ -331,6 +364,39 @@ function samePill(a: Rect, b: Rect): boolean {
 }
 
 /**
+ * The x of the vertical run for each wire end that crosses the rows of a grid to reach
+ * the top or bottom of its pill, keyed by segment index and end. The run sits in the
+ * column gap on the side the wire leaves by, so it passes between cells, not over
+ * their labels. Runs that share a gap each take their own place across it, the ones
+ * going up first from the top row down, then the ones going down from the bottom row up.
+ */
+function runsThroughGaps(ends: readonly { i: number; side: 'a' | 'b'; port: WirePort; facing: Facing; route: BypassSide | undefined }[]): Map<string, number> {
+  const gaps = new Map<string, { facing: Facing; edge: number; kind: 'up' | 'down'; port: WirePort; keys: string[] }[]>();
+  for (const e of ends) {
+    const kind = exitOf(e.port, e.facing, e.route);
+    if (!e.route || !kind || !crossesRows(e.port, kind)) continue;
+    const edge = e.facing === 'r' ? e.port.cell.x + e.port.cell.w : e.port.cell.x;
+    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), e.facing, Math.round(edge)].join(':');
+    const list = gaps.get(key) ?? [];
+    const same = list.find((m) => m.port.anchor === e.port.anchor && m.kind === kind);
+    if (same) same.keys.push(e.i + e.side);
+    else list.push({ facing: e.facing, edge, kind, port: e.port, keys: [e.i + e.side] });
+    gaps.set(key, list);
+  }
+  const out = new Map<string, number>();
+  for (const list of gaps.values()) {
+    const ups = list.filter((m) => m.kind === 'up').sort((p, q) => p.port.cell.y - q.port.cell.y);
+    const downs = list.filter((m) => m.kind === 'down').sort((p, q) => q.port.cell.y - p.port.cell.y);
+    [...ups, ...downs].forEach((m, k, all) => {
+      const step = ((k + 1) * PIN_GAP) / (all.length + 1);
+      const x = m.facing === 'r' ? m.edge + step : m.edge - step;
+      for (const key of m.keys) out.set(key, x);
+    });
+  }
+  return out;
+}
+
+/**
  * SVG for the wires whose pins are on drawn pin boxes. Boards are grouped into
  * columns by their left edge. A wire between two columns leaves its pin for the
  * gap beside the board, runs down its own channel in the gap and enters the other
@@ -356,28 +422,30 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   const gapCentre = (g: number) => (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2;
 
   const ends = segments.flatMap((s, i) => [
-    { i, side: 'a' as const, port: s.a, facing: 'r' as Facing },
-    { i, side: 'b' as const, port: s.b, facing: (s.colA === s.colB ? 'r' : 'l') as Facing },
+    { i, side: 'a' as const, port: s.a, facing: 'r' as Facing, route: s.wire.route },
+    { i, side: 'b' as const, port: s.b, facing: (s.colA === s.colB ? 'r' : 'l') as Facing, route: s.wire.route },
   ]);
+  const vxOf = runsThroughGaps(ends);
+  const sortX = (e: (typeof ends)[number]) => vxOf.get(e.i + e.side) ?? e.port.x;
   const laneOf = new Map<string, number>();
   const groups = new Map<string, typeof ends>();
   for (const e of ends) {
-    const kind = exitOf(e.port, e.facing);
+    const kind = exitOf(e.port, e.facing, e.route);
     if (!kind) continue;
     const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), kind, e.facing].join(':');
     groups.set(key, [...(groups.get(key) ?? []), e]);
   }
   for (const [key, list] of groups) {
     const facing = key.split(':')[3];
-    list.sort((p, q) => p.port.x - q.port.x);
+    list.sort((p, q) => sortX(p) - sortX(q));
     list.forEach((e, idx) => {
       const outward = facing === 'r' ? list.length - 1 - idx : idx;
       laneOf.set(e.i + e.side, outward);
     });
   }
   const leads = segments.map((s, i) => ({
-    a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0),
-    b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0),
+    a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0, s.wire.route, vxOf.get(i + 'a')),
+    b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0, s.wire.route, vxOf.get(i + 'b')),
   }));
 
   const laneIn = new Map<number, number[]>();

@@ -14,6 +14,11 @@ Pinout
 - `addressPinoutLine(line, cols, rows)` rewrites a `<p:…>` line so every pin carries the address of its cell, in row order. It is exported with `parseCellAddress`, `cellAddress`, `columnLetters` and `parseGridSize`; nothing in the viewer calls it yet.
 - The How to map example teaches cell addresses on an 8x4 prototype board.
 
+Wires
+
+- `net.<name>/route: top` or `bottom` now sets the side every pin of the net leaves by, not only the side a column-skipping wire passes. A grid pin in a middle row steps into the row gap, runs along the column gap beside its cell to above or below its part, then out along the lane; it never crosses another pin's label. Wires that share a column gap each take their own place across it. A pin on a box edge goes over the top or under the bottom as well, round the side of the box when the route points away from its edge.
+- A net with no route, or an unrecognised one, is drawn as before.
+
 ## 0.7.20 — 2026-12-13
 
 Pin labels on the Map pick black or white text from the pill behind them, and wires can be edited on the Map.
