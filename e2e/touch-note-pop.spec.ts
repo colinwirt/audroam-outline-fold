@@ -46,6 +46,10 @@ test.describe('chips open the link popover on touch', () => {
     await popSettled(page);
     const row = centre(await box(page, '.map-link-item[data-row="note-map"]'));
     await t.tap(row.x, row.y);
+    // A row shows the link preview first; only its Open navigates.
+    await expect(page.locator('.map-link-preview-url')).toHaveText('https://notes.example.org/map?id=1005');
+    const openBtn = centre(await box(page, '.map-link-preview-open'));
+    await t.tap(openBtn.x, openBtn.y);
     expect((await popup).url()).toBe('https://notes.example.org/map?id=1005');
     await expect(pop).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => (window as any).__notes.length)).toBe(1);

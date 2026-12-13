@@ -27,7 +27,13 @@ const rows = (page: Page) =>
   page.locator(`${POP} .map-link-item`).evaluateAll((els) =>
     els.map((a) => ({
       label: a.querySelector('.map-link-label')?.textContent,
-      where: a.querySelector('.map-link-where')?.textContent ?? null,
+      // The hint stacks the domain, then the path, as two spans.
+      where: (() => {
+        const w = a.querySelector('.map-link-where');
+        if (!w) return null;
+        const parts = [...w.querySelectorAll('.map-link-domain, .map-link-path')].map((p) => p.textContent);
+        return parts.length ? parts.join(' ') : w.textContent;
+      })(),
       role: a.getAttribute('role'),
       target: a.getAttribute('target'),
       rel: a.getAttribute('rel'),
@@ -120,14 +126,18 @@ test.describe('link popover', () => {
     await open(page);
     await clickGlobe(page, 'ext');
     expect(await rows(page)).toEqual([
-      { label: 'Open', where: 'example.org', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
+      { label: 'Open', where: 'example.org shed-rota', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
     ]);
     await page.keyboard.press('Escape');
     await expect(page.locator(POP)).toHaveCount(0);
     await clickGlobe(page, 'multi');
-    expect(await rows(page)).toEqual([
-      { label: 'Agenda', where: 'agenda.example.org', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
-      { label: 'Minutes', where: 'levels.md', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
+    const multi = await rows(page);
+    // A same-site link names this site's host, then a middle-ellipsised path ending in the file.
+    const minutes = multi[1]!;
+    expect(minutes.where).toMatch(new RegExp('^' + new URL(page.url()).hostname.replace(/\./g, '\\.') + ' .*levels\\.md$'));
+    expect(multi.map((r) => (r === minutes ? { ...r, where: 'same-site' } : r))).toEqual([
+      { label: 'Agenda', where: 'agenda.example.org june', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
+      { label: 'Minutes', where: 'same-site', role: 'menuitem', target: '_blank', rel: 'noopener noreferrer' },
       { label: 'Plants', where: null, role: 'menuitem', target: null, rel: null },
     ]);
   });

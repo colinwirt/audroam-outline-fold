@@ -86,6 +86,9 @@ test.describe('#N and thread chips open the link popover', () => {
     const req = context.waitForEvent('request', (r) => r.url() === 'https://notes.example.org/n/1004');
     const popup = context.waitForEvent('page');
     await page.locator(`${POP} [data-row="note-open"]`).click();
+    // A row shows the link preview first; only its Open navigates.
+    await expect(page.locator(`${POP} .map-link-preview-url`)).toHaveText('https://notes.example.org/n/1004');
+    await page.locator(`${POP} .map-link-preview-open`).click();
     await req;
     expect((await popup) !== page).toBe(true);
     await expect(page.locator(POP)).toHaveCount(0);
@@ -94,11 +97,13 @@ test.describe('#N and thread chips open the link popover', () => {
     const req2 = context.waitForEvent('request', (r) => r.url() === 'https://notes.example.org/map?id=1005');
     const popup2 = context.waitForEvent('page');
     await page.locator(`${POP} [data-row="note-map"]`).click();
+    await expect(page.locator(`${POP} .map-link-preview-url`)).toHaveText('https://notes.example.org/map?id=1005');
+    await page.locator(`${POP} .map-link-preview-open`).click();
     await req2;
     expect((await popup2) !== page).toBe(true);
     await expect(page.locator(POP)).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__notes.at(-1))).toEqual({ id: 'rota', pnid: '1005', open: 'map' });
-    expect(await page.evaluate(() => (window as any).__focus())).toBe('rota');
+    expect(await page.evaluate(() => String((window as any).__map.hostId((window as any).__focus())))).toBe('rota');
   });
 
   test('Ctrl/Cmd-click keeps the SVG anchor: new tab straight away, no popover', async ({ page, context }) => {

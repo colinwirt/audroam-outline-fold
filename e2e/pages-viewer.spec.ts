@@ -159,13 +159,13 @@ test.describe('Pages viewer outline without ids', () => {
     await page.goto(LIGHTHOUSE);
     const outline = page.locator('#outlineHost');
     await expect(outline.locator('[role="treeitem"]')).toHaveCount(24);
-    await expect(outline.locator('[role="treeitem"]:not([data-id])')).toHaveCount(0);
+    await expect(outline.locator('[role="treeitem"]:not([data-sid])')).toHaveCount(0);
     await expect(outline.locator('[data-testid^="of-task-"]')).toHaveCount(11);
     await expect(outline.locator('[data-testid^="of-task-"][aria-checked="true"]')).toHaveCount(2);
     await expect(page.locator('#validation')).toBeHidden();
 
     const tuesday = outline.locator('[role="treeitem"]', { hasText: 'Tuesday' }).first();
-    const id = await tuesday.getAttribute('data-id');
+    const id = await tuesday.getAttribute('data-sid');
     const before = await tuesday.getAttribute('aria-expanded');
     await page.locator(`[data-testid="of-fold-${id}"]`).click();
     await expect(tuesday).toHaveAttribute('aria-expanded', before === 'true' ? 'false' : 'true');
@@ -352,6 +352,9 @@ test.describe('Pages viewer: Shift+F10 opens the package node menu (0.2.39, node
     await expect(menu).toHaveCount(0);
     await page.keyboard.press('ContextMenu');
     await expect(menu).toHaveCount(1);
+    // Focus starts on the Edit group's Code toggle; Levels… is the next item.
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Levels…');
     await page.keyboard.press('Enter');
     await expect(menu).toHaveCount(0);
     await expect(page.locator('.map-level-menu')).toHaveCount(1);
@@ -384,6 +387,9 @@ test.describe('Pages viewer: Shift+F10 opens the package node menu (0.2.39, node
 test.describe('Map t cycles task checks (0.7.0)', () => {
   test('t on a node that started with a checkbox loops states and does not remove it', async ({ page }) => {
     const host = await openMap(page);
+    // The Map opens with the demo folded to two levels; show the third.
+    await clickNode(page, host, 'root');
+    await press(page, '3');
     await clickNode(page, host, 'menu-coldbrew');
     await expectSelected(page, HOST, 'menu-coldbrew');
     const box = host.locator('.map-node[data-id="menu-coldbrew"] .map-task-hit');
