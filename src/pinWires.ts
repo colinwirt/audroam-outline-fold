@@ -11,7 +11,7 @@ export interface PinWire {
   colour: string;
   /** Pin anchors in path order. */
   pins: string[];
-  /** Side every pin of the net leaves by and a column-skipping wire passes, from `net.<name>/route`; unset for the default. */
+  /** Side the wire passes what is in its way, from `net.<name>/route`; unset for the default. */
   route?: BypassSide;
 }
 
@@ -187,6 +187,26 @@ function exitOf(p: WirePort, facing: Facing, route?: BypassSide): Exit {
   if (p.cell.y <= p.grid.y + 6) return 'up';
   if (p.cell.y + p.cell.h >= p.grid.y + p.grid.h - 6) return 'down';
   return null;
+}
+
+/** A pin that leaves straight out of its side into the column gap the wire runs down. */
+function facesChannel(p: WirePort, facing: Facing): boolean {
+  return exitOf(p, facing) === null && (p.side !== 'grid' || onOuterColumn(p, facing));
+}
+
+/**
+ * The route each end of a routed segment leaves by. The route names the side the wire
+ * passes whatever is in its way: the other end's own pill, or the boards a column-skipping
+ * wire passes. An end that faces the channel reaches that pass sideways, so it leaves
+ * sideways. When neither end has to go round anything, both ends leave the way the route names.
+ */
+function endRoutes(s: Segment): [BypassSide | undefined, BypassSide | undefined] {
+  const r = s.wire.route;
+  if (!r) return [undefined, undefined];
+  const fa = facesChannel(s.a, 'r');
+  const fb = facesChannel(s.b, s.colA === s.colB ? 'r' : 'l');
+  if (fa && fb && s.colB <= s.colA + 1) return [r, r];
+  return [fa ? undefined : r, fb ? undefined : r];
 }
 
 const isTopRow = (p: WirePort) => p.cell.y <= p.grid.y + 6;
@@ -421,9 +441,10 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   const rightEdge = (col: number) => Math.max(...pills.filter((p) => Math.round(p.x) === lefts[col]).map((p) => p.x + p.w));
   const gapCentre = (g: number) => (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2;
 
+  const routes = segments.map(endRoutes);
   const ends = segments.flatMap((s, i) => [
-    { i, side: 'a' as const, port: s.a, facing: 'r' as Facing, route: s.wire.route },
-    { i, side: 'b' as const, port: s.b, facing: (s.colA === s.colB ? 'r' : 'l') as Facing, route: s.wire.route },
+    { i, side: 'a' as const, port: s.a, facing: 'r' as Facing, route: routes[i]![0] },
+    { i, side: 'b' as const, port: s.b, facing: (s.colA === s.colB ? 'r' : 'l') as Facing, route: routes[i]![1] },
   ]);
   const vxOf = runsThroughGaps(ends);
   const sortX = (e: (typeof ends)[number]) => vxOf.get(e.i + e.side) ?? e.port.x;
@@ -444,8 +465,8 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     });
   }
   const leads = segments.map((s, i) => ({
-    a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0, s.wire.route, vxOf.get(i + 'a')),
-    b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0, s.wire.route, vxOf.get(i + 'b')),
+    a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0, routes[i]![0], vxOf.get(i + 'a')),
+    b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0, routes[i]![1], vxOf.get(i + 'b')),
   }));
 
   const laneIn = new Map<number, number[]>();
@@ -477,8 +498,9 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
       const key = s.colA + ':' + s.colB + ':' + side;
       const k = bypassCount.get(key) ?? 0;
       bypassCount.set(key, k + 1);
-      const y =
-        side === 'top'
+      const y = s.wire.route
+        ? nearestPass(side, ya, yb, between, k)
+        : side === 'top'
           ? Math.min(...span.map((p) => p.y), ya, yb) - STUB - (k + 1) * LANE
           : Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + (k + 1) * LANE;
       points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
@@ -487,7 +509,9 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     return { wire: s.wire, points: clearHandles(points, handles) };
   });
 
+  const lines = routed.flatMap(({ wire, points }) => points.slice(1).map((b, k) => ({ wire, a: points[k]!, b })));
   const placed: Rect[] = [];
+  const labelled = new Set<string>();
   const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
   const hits: string[] = [];
   const labels: string[] = [];
@@ -501,8 +525,10 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
     if (!text) return;
     const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
-    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))]);
-    if (!spot) return;
+    const others = lines.filter((l) => l.wire !== wire && (wire.net === null || l.wire.net !== wire.net));
+    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))], others);
+    if (!spot || (spot.crossed && wire.net && labelled.has(wire.net))) return;
+    if (wire.net) labelled.add(wire.net);
     placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
     labels.push(
       '<g class="map-pin-wire-tag"><rect x="' + fmt(spot.x - w / 2) + '" y="' + fmt(spot.y - LABEL_H / 2) + '" width="' + w + '" height="' + LABEL_H +
@@ -515,8 +541,43 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   return parts.join('');
 }
 
-/** A point on the route for a label of width w that overlaps no placed label, on the longest run that holds it. */
-function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[]): Pt | null {
+/**
+ * The y of a routed run that passes the boards between two columns: the first gap
+ * past the boards a run at the ends' own height would cross, on the route's side,
+ * plus k lanes for the runs already there.
+ */
+function nearestPass(side: BypassSide, ya: number, yb: number, between: readonly Rect[], k: number): number {
+  const dir = side === 'top' ? -1 : 1;
+  let y = (side === 'top' ? Math.min(ya, yb) : Math.max(ya, yb)) + dir * k * LANE;
+  for (let guard = 0; guard < between.length + 1; guard++) {
+    const hit = between.filter((p) => y > p.y - STUB && y < p.y + p.h + STUB);
+    if (!hit.length) break;
+    y = side === 'top' ? Math.min(...hit.map((p) => p.y)) - STUB - k * LANE : Math.max(...hit.map((p) => p.y + p.h)) + STUB + k * LANE;
+  }
+  return y;
+}
+
+const overlaps = (r: Rect, q: Rect) => r.x < q.x + q.w && q.x < r.x + r.w && r.y < q.y + q.h && q.y < r.y + r.h;
+
+/** How many of the lines pass through the box. */
+function crossings(box: Rect, lines: readonly { a: Pt; b: Pt }[]): number {
+  let n = 0;
+  for (const { a, b } of lines) {
+    const x0 = Math.min(a.x, b.x);
+    const x1 = Math.max(a.x, b.x);
+    const y0 = Math.min(a.y, b.y);
+    const y1 = Math.max(a.y, b.y);
+    if (x1 >= box.x && x0 <= box.x + box.w && y1 >= box.y && y0 <= box.y + box.h) n++;
+  }
+  return n;
+}
+
+/**
+ * A point on the route for a label of width w. It never overlaps a placed box, and
+ * keeps off other wires where it can: the first spot, longest run first, that crosses
+ * none of them, or else the spot that crosses fewest, with how many it crosses.
+ */
+function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[], lines: readonly { a: Pt; b: Pt }[] = []): (Pt & { crossed: number }) | null {
   const runs: { a: Pt; b: Pt; len: number; horizontal: boolean }[] = [];
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1]!;
@@ -525,14 +586,24 @@ function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[]): P
     if (len > 0.01) runs.push({ a, b, len, horizontal: Math.abs(a.y - b.y) < 0.01 });
   }
   runs.sort((p, q) => Number(q.horizontal && q.len >= w + 8) - Number(p.horizontal && p.len >= w + 8) || q.len - p.len);
-  for (const run of runs) {
-    for (const t of [0.5, 0.35, 0.65, 0.22, 0.78]) {
-      const x = run.a.x + (run.b.x - run.a.x) * t;
-      const y = run.a.y + (run.b.y - run.a.y) * t;
-      const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
-      const hit = placed.some((r) => box.x < r.x + r.w && r.x < box.x + box.w && box.y < r.y + r.h && r.y < box.y + box.h);
-      if (!hit) return { x, y };
+  const along = (run: (typeof runs)[number]) => {
+    const out: number[] = [];
+    for (let d = 4; d < run.len; d += 4) out.push(d / run.len);
+    return out;
+  };
+  let best: { at: Pt; n: number } | null = null;
+  for (const pass of [0, 1]) {
+    for (const run of runs) {
+      for (const t of pass ? along(run) : [0.5, 0.35, 0.65, 0.22, 0.78]) {
+        const x = run.a.x + (run.b.x - run.a.x) * t;
+        const y = run.a.y + (run.b.y - run.a.y) * t;
+        const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
+        if (placed.some((r) => overlaps(box, r))) continue;
+        const n = crossings(box, lines);
+        if (!n) return { x, y, crossed: 0 };
+        if (!best || n < best.n) best = { at: { x, y }, n };
+      }
     }
   }
-  return null;
+  return best ? { ...best.at, crossed: best.n } : null;
 }

@@ -66,20 +66,23 @@ function firstVertical(points: Pt[]): number {
 }
 
 describe('net route sets the side every pin of the net leaves by (invented key matrix)', () => {
-  it('each end of a routed net first moves up for top and down for bottom, and clears the pill on that side', async () => {
+  it('an end that goes round its pill first moves up for top and down for bottom and clears that pill on that side; an end facing the gap leaves sideways', async () => {
     current = await openMap(MATRIX_NOTE, { width: 1100, height: 760 });
     const page = current.page;
-    const km = await pillRect(page, 'Key matrix');
-    const sc = await pillRect(page, 'Scanner');
+    const pills = { matrix: await pillRect(page, 'Key matrix'), scanner: await pillRect(page, 'Scanner') };
     for (const net of MATRIX_NETS.filter((n) => n.route !== 'auto')) {
       const pts = await wirePoints(page, net.name);
       const want = net.route === 'top' ? -1 : 1;
-      expect({ net: net.name, end: 'matrix', dir: firstVertical(pts) }).toEqual({ net: net.name, end: 'matrix', dir: want });
-      expect({ net: net.name, end: 'scanner', dir: firstVertical([...pts].reverse()) }).toEqual({ net: net.name, end: 'scanner', dir: want });
       const ys = pts.map((p) => p.y);
-      for (const pill of [km, sc]) {
-        if (net.route === 'top') expect(Math.min(...ys), net.name + ' over ' + pill.y).toBeLessThan(pill.y);
-        else expect(Math.max(...ys), net.name + ' under ' + pill.y).toBeGreaterThan(pill.y + pill.h);
+      for (const [end, path] of [['matrix', pts], ['scanner', [...pts].reverse()]] as const) {
+        if (net.sideways === end) {
+          expect({ net: net.name, end, dy: Math.abs(path[1]!.y - path[0]!.y) < 0.5, out: path[1]!.x > path[0]!.x }).toEqual({ net: net.name, end, dy: true, out: true });
+          continue;
+        }
+        expect({ net: net.name, end, dir: firstVertical(path) }).toEqual({ net: net.name, end, dir: want });
+        const pill = pills[end];
+        if (net.route === 'top') expect(Math.min(...ys), net.name + ' over ' + end).toBeLessThan(pill.y);
+        else expect(Math.max(...ys), net.name + ' under ' + end).toBeGreaterThan(pill.y + pill.h);
       }
     }
     expect(current.errors).toEqual([]);

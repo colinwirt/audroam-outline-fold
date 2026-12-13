@@ -39,16 +39,18 @@ export interface MatrixNet {
   route: 'top' | 'bottom' | 'auto';
   /** The matrix pin and the scanner pin the net joins. */
   pins: [string, string];
+  /** The end that faces the column gap and leaves sideways because the other end goes round its own pill. */
+  sideways?: 'matrix' | 'scanner';
 }
 
 export const MATRIX_NETS: MatrixNet[] = [
   { name: 'row1', route: 'auto', pins: ['km.r1', 'sc.o1'] },
   { name: 'col2', route: 'top', pins: ['km.c2', 'sc.i1'] },
-  { name: 'col3', route: 'bottom', pins: ['km.c3', 'sc.o2'] },
-  { name: 'col4', route: 'top', pins: ['km.c4', 'sc.i2'] },
+  { name: 'col3', route: 'bottom', pins: ['km.c3', 'sc.o2'], sideways: 'scanner' },
+  { name: 'col4', route: 'top', pins: ['km.c4', 'sc.i2'], sideways: 'matrix' },
   { name: 'spare4', route: 'top', pins: ['km.s4', 'sc.o3'] },
   { name: 'spare1', route: 'bottom', pins: ['km.s1', 'sc.i3'] },
-  { name: 'col1', route: 'bottom', pins: ['km.c1', 'sc.o4'] },
+  { name: 'col1', route: 'bottom', pins: ['km.c1', 'sc.o4'], sideways: 'scanner' },
 ];
 
 /** The same note with every route line removed. */
