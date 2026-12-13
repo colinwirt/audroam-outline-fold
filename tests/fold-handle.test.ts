@@ -1,9 +1,8 @@
 // @vitest-environment happy-dom
 /**
- * The fold handle folds on one click. Focus is a different control.
- * The host writes the editor text back when focus changes, and that text
- * is whatever the editor still has. A handle click must not ask for focus,
- * or that write-back puts the open note back and the fold is ignored.
+ * The fold handle folds on one click and selects its node. The fold is
+ * written before the selection moves, so a host that writes the editor text
+ * back on a focus change writes the folded note.
  */
 import { describe, expect, it } from 'vitest';
 import { createMapView, parse, serialize } from '../src/index.js';
@@ -60,20 +59,22 @@ function click(el: Element): void {
 }
 
 describe('fold handle', () => {
-  it('one click folds, and a focus write-back cannot restore the open text', async () => {
-    const focused: string[] = [];
-    const view = mount((id) => focused.push(id));
+  it('one click folds and selects, and the fold is in the text before the selection moves', async () => {
+    const focused: { id: string; text: string }[] = [];
+    let view: ReturnType<typeof mount>;
+    view = mount((id) => focused.push({ id, text: view.editor() }));
     click(handle(view.host));
     await Promise.resolve();
     const folded = view.read();
     expect(folded.nodes[0]!.collapsed).toBe(true);
     expect(view.editor()).toBe('- Parent (+)\n  - Child\n');
-    expect(focused).toEqual([]);
+    expect(focused).toHaveLength(1);
+    expect(focused[0]!.id).toMatch(/^__sid-/);
+    expect(focused[0]!.text).toBe('- Parent (+)\n  - Child\n');
     click(handle(view.host));
     await Promise.resolve();
     expect(view.read().nodes[0]!.collapsed).toBe(false);
     expect(view.editor()).toBe(OPEN);
-    expect(focused).toEqual([]);
   });
 
   it('a pill click focuses and does not fold', async () => {

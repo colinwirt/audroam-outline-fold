@@ -6039,8 +6039,7 @@ export function createMapView(
     if (t?.closest?.('.map-fold-hit') || t?.closest?.('.map-fold-indicator')) {
       // Right-click and other buttons open the level menu at most.
       // Keyboard events have no button and still fold.
-      // The handle only toggles fold. It does not select the node or move
-      // DOM focus: a focus change writes the editor text back and drops the fold.
+      // The handle folds the node and selects it.
       const button = (e as MouseEvent).button;
       if (typeof button === 'number' && button !== 0) return;
       if (ignoreNextFoldClick) {
@@ -6054,6 +6053,9 @@ export function createMapView(
         if (!writeCollapsed([n.sessionKey], !wasCollapsed)) return;
         pendingFollow = wasCollapsed ? { kind: 'expand', focusId: n.sessionKey } : null;
       }
+      setRegionFocus(null);
+      if (getFocusId() !== id) setFocusId(id);
+      focusMapForKeys();
       onChange?.();
       return;
     }

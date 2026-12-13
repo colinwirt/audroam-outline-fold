@@ -77,7 +77,7 @@ describe('fold is a model write', () => {
     expect(note.getText()).toBe('- A\n  - B\n    - C\n');
   });
 
-  it('a handle click writes through setDoc and leaves the selection alone', async () => {
+  it('a handle click writes through setDoc and selects the node', async () => {
     const { note, host, focused, setDocs } = mount('- Parent\n  - Child\n');
     const hit = () => [...host.querySelectorAll('.map-node')]
       .find((n) => (n.textContent || '').includes('Parent'))
@@ -86,7 +86,7 @@ describe('fold is a model write', () => {
     hit()!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await Promise.resolve();
     expect(setDocs()).toBe(1);
-    expect(focused).toEqual([]);
+    expect(focused).toEqual([note.root().nodes[0]!.sessionKey]);
     expect(note.getText()).toBe('- Parent (+)\n  - Child\n');
     hit()!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
     await Promise.resolve();

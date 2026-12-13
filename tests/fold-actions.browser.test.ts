@@ -217,6 +217,17 @@ describe('one selection', () => {
     expect(await folded(page, 'Bench')).toBe(true);
   });
 
+  it('a fold handle selects its node, so the next key acts on it', async () => {
+    const page = await open();
+    await select(page, 'Bench');
+    await handle(page, 'Compost');
+    expect(await folded(page, 'Compost')).toBe(true);
+    expect(await page.locator('.map-node.is-focused', { hasText: 'Compost' }).count()).toBe(1);
+    await key(page, '*');
+    expect(await folded(page, 'Compost')).toBe(false);
+    expect(await folded(page, 'Meter')).toBe(true);
+  });
+
   it('a toolbar press keeps the selection', async () => {
     const page = await open();
     await select(page, 'Compost');
