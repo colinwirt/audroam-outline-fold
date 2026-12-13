@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.7.21 — 2026-12-13
+## 0.7.21 — 2026-12-14
 
-Grid pins can be placed in a named cell, so a large board no longer needs a run of `-` blanks to reach one cell.
+Grid pins can be placed in a named cell, so a large board no longer needs a run of `-` blanks to reach one cell. Every fold on the Map is a change to `node.collapsed`, written into the note the same way in both directions.
 
 Pinout
 
@@ -18,6 +18,15 @@ Wires
 
 - `net.<name>/route: top` or `bottom` now sets the side every pin of the net leaves by, not only the side a column-skipping wire passes. A grid pin in a middle row steps into the row gap, runs along the column gap beside its cell to above or below its part, then out along the lane; it never crosses another pin's label. Wires that share a column gap each take their own place across it. A pin on a box edge goes over the top or under the bottom as well, round the side of the box when the route points away from its edge.
 - A net with no route, or an unrecognised one, is drawn as before.
+
+Map folds
+
+- Fold handles, Enter, the level keys `0`–`9` and `*`, the level menu, toolbar Levels and revealing a node all write `node.collapsed` through `setDoc`. Folding adds the `(+)` marker and unfolding removes it, so a fold stays as it is through later edits and saves like any other change.
+- The map handle has `fold(ids)`, `unfold(ids)` and `foldTo(level, id?)`. `applyFoldLevel` and `setWholeMapLevel` use the same writer. A call that changes no fold does not call `setDoc`.
+- A level acts on the selected node when it has children, on the parent of a selected leaf, and on the line a top-level sealed region hangs from. With nothing selected it acts on the whole map. Nothing inside a sealed region is written; an open region follows the level from its own fold store.
+- The selection stays through folds and repaints. A click on empty map space clears it. A fold handle and a sealed region root select their node as well as folding it.
+- `wholeMapLevels: 'from-roots'` counts toolbar Levels and whole-map keys from the roots, so Level 1 shows the roots only. The default still counts rows below the roots.
+- `createOutlineDoc` no longer has `toggleFold` or `setFoldLevel`, and its `mapOptions` no longer pass `onMainFoldToggle` or `onMainFoldLevel`; `createMapView` no longer reads them.
 
 ## 0.7.20 — 2026-12-13
 
