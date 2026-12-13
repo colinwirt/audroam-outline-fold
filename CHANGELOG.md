@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.7.21 — 2026-12-13
+
+Grid pins can be placed in a named cell, so a large board no longer needs a run of `-` blanks to reach one cell.
+
+Pinout
+
+- `name@A2` puts a pin in column A, row 2, the way a stripboard is marked. Columns are letters (A to Z, then AA…) and rows count from 1. It works with a role (`vcc=p1@B3`), and in either case. An edge such as `@n` has no row, so the two never clash.
+- A range with a cell, such as `p1..4@A1`, fills consecutive cells along the row from that cell and wraps onto the next row.
+- Pins with a cell are placed first, in the order written. The pins and `-` blanks without one then take the free cells in reading order. A `-@A1` blank holds that cell empty.
+- Two pins on one cell, or a cell outside the grid, give a warning in the box's diagnostics (`cell-taken`, `cell-outside-grid`). The later pin takes the next free cell. A cell on a part with no grid gives `cell-without-grid`.
+- Pin 1 stays on the first pin written. `@edge` in a grid is still ignored. Grids with no cell written lay out as before.
+- `addressPinoutLine(line, cols, rows)` rewrites a `<p:…>` line so every pin carries the address of its cell, in row order. It is exported with `parseCellAddress`, `cellAddress`, `columnLetters` and `parseGridSize`; nothing in the viewer calls it yet.
+- The How to map example teaches cell addresses on an 8x4 prototype board.
+
 ## 0.7.20 — 2026-12-13
 
 Pin labels on the Map pick black or white text from the pill behind them, and wires can be edited on the Map.

@@ -7,14 +7,22 @@ import { pinColours, pinWires, wireStroke } from './pinWires.js';
  * `<p:…>` pinout tag. Grammar:
  *
  *   <p: item ("," item)* >
- *   item  := (role "=")? pins ("@" edge)?
+ *   item  := (role "=")? pins ("@" place)?
  *   pins  := pin (".." pin)?        p1..4, p1..p4, gnd1
+ *   place := edge | cell
  *   edge  := n | e | s | w | ne | nw | se | sw
+ *   cell  := column row             A1, c3, AA12
  *
  * A range expands to single pins in source order. An item with no role uses each
  * pin's name as its role. Pin names take letters, digits, `_` and `-`: the dot
  * joins a pin to its owner's anchor (`3bus1.p1`). A lone `-` is a blank cell in a
  * grid.
+ *
+ * An edge places a pin on a side of a box and is ignored in a grid. A cell names a
+ * grid slot, columns as letters (A, B, … Z, AA …) and rows as numbers from 1, as a
+ * stripboard is marked. A range with a cell fills consecutive slots along the row from
+ * that slot and wraps to the next row. Pins with a cell are placed first; the others
+ * take the free slots in reading order.
  */
 
 export type PinEdge = 'n' | 'e' | 's' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
@@ -25,10 +33,20 @@ export interface PinSpec {
   role: string;
   /** The `@edge` written on the item, if any. */
   edge?: PinEdge;
+  /** The `@A2` slot written on the item, if any: the first slot of its range. */
+  cell?: GridCell;
+  /** Position of the pin within its range, counted from the slot written on the item. */
+  cellStep?: number;
   /** Index of the item the pin came from. */
   item: number;
   /** A `-` placeholder that takes a grid cell and is not a pin. */
   blank?: true;
+}
+
+/** A grid slot, counted from 1: column 1 is A and row 1 is the top row. */
+export interface GridCell {
+  col: number;
+  row: number;
 }
 
 export interface PinoutModel {
@@ -39,6 +57,29 @@ const PIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
 const EDGES: ReadonlySet<string> = new Set(['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']);
 /** Longest range one item may expand to. */
 export const MAX_PIN_RANGE = 256;
+
+const CELL_ADDRESS = /^([A-Za-z]{1,3})([1-9]\d{0,2})$/;
+
+/** Column letters for a 1-based column: A…Z, then AA…. */
+export function columnLetters(col: number): string {
+  let out = '';
+  for (let n = col; n > 0; n = Math.floor((n - 1) / 26)) out = String.fromCharCode(65 + ((n - 1) % 26)) + out;
+  return out;
+}
+
+/** The address of a slot, such as `B3`. */
+export function cellAddress(cell: GridCell): string {
+  return columnLetters(cell.col) + cell.row;
+}
+
+/** Read an address such as `b3` or `AA12`. Edges (`ne`) have no row, so they never match. */
+export function parseCellAddress(text: string): GridCell | null {
+  const m = CELL_ADDRESS.exec(text.trim());
+  if (!m) return null;
+  let col = 0;
+  for (const ch of m[1]!.toUpperCase()) col = col * 26 + ch.charCodeAt(0) - 64;
+  return { col, row: Number(m[2]) };
+}
 
 const warn = (code: string, message: string): TagDiagnostic => ({ severity: 'warning', code, message });
 
@@ -79,12 +120,16 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
       return;
     }
     let edge: PinEdge | undefined;
+    let cell: GridCell | undefined;
     const at = text.lastIndexOf('@');
     if (at >= 0) {
       const e = text.slice(at + 1).trim().toLowerCase();
       text = text.slice(0, at).trim();
       if (EDGES.has(e)) edge = e as PinEdge;
-      else diagnostics.push(warn('bad-edge', `"@${e}" is not an edge (n, e, s, w, ne, nw, se, sw)`));
+      else {
+        cell = parseCellAddress(e) ?? undefined;
+        if (!cell) diagnostics.push(warn('bad-edge', `"@${e}" is not an edge (n, e, s, w, ne, nw, se, sw) or a cell like A2`));
+      }
     }
     let role: string | undefined;
     const eq = text.indexOf('=');
@@ -94,7 +139,7 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
       if (!role) diagnostics.push(warn('empty-role', `item ${item + 1} has "=" with no role`));
     }
     if (text === '-' && !role && !edge) {
-      pins.push({ name: '-', role: '', item, blank: true });
+      pins.push({ name: '-', role: '', item, blank: true, ...(cell ? { cell } : {}) });
       return;
     }
     const names: string[] = [];
@@ -102,14 +147,14 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
     if (dots >= 0) expandRange(text.slice(0, dots).trim(), text.slice(dots + 2).trim(), names, diagnostics);
     else if (PIN_NAME.test(text)) names.push(text);
     else diagnostics.push(warn('bad-pin', text ? `"${text}" is not a pin name` : `item ${item + 1} names no pin`));
-    for (const name of names) {
+    names.forEach((name, step) => {
       if (seen.has(name)) {
         diagnostics.push(warn('duplicate-pin', `pin "${name}" is listed twice; the first one is used`));
-        continue;
+        return;
       }
       seen.add(name);
-      pins.push({ name, role: role || name, ...(edge ? { edge } : {}), item });
-    }
+      pins.push({ name, role: role || name, ...(edge ? { edge } : {}), ...(cell ? { cell, cellStep: step } : {}), item });
+    });
   });
   return { model: { pins }, diagnostics };
 }
@@ -299,10 +344,11 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   const widthOf = (name: string) => pinCellWidth(labelOf(name)) + (colourOf(name) ? PIN_STRIPE_W : 0);
   const grid = opts.owner?.grid?.trim();
   if (grid) {
-    const m = /^(\d{1,3})\s*[x×]\s*(\d{1,3})$/i.exec(grid);
-    if (m && Number(m[1]) > 0 && Number(m[2]) > 0) return layoutGrid(model, Number(m[1]), Number(m[2]), widthOf, jumpsOf, diagnostics, colourOf);
+    const size = parseGridSize(grid);
+    if (size) return layoutGrid(model, size.cols, size.rows, widthOf, jumpsOf, diagnostics, colourOf);
     diagnostics.push(warn('bad-grid', `grid "${grid}" is not columns x rows, e.g. 2x8`));
   }
+  if (model.pins.some((p) => p.cell)) diagnostics.push(warn('cell-without-grid', 'a cell like @A2 needs a grid; set the owner\'s grid to columns x rows, e.g. 8x4'));
   let turns = 0;
   const rot = opts.owner?.rot?.trim();
   if (rot) {
@@ -364,6 +410,60 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   return { mode: 'edge', w: insetL + bodyW + insetR, h: insetT + bodyH + insetB, body, pins, hidden: [], blanks: [], diagnostics };
 }
 
+/** Columns and rows of a `grid` value such as `2x8`, or null. */
+export function parseGridSize(grid: string): { cols: number; rows: number } | null {
+  const m = /^(\d{1,3})\s*[x×]\s*(\d{1,3})$/i.exec(grid.trim());
+  return m && Number(m[1]) > 0 && Number(m[2]) > 0 ? { cols: Number(m[1]), rows: Number(m[2]) } : null;
+}
+
+interface GridPlacement {
+  /** Index into the pin list for each cell in reading order, or -1 for a free cell. */
+  cells: number[];
+  /** Pins with no cell, in source order. */
+  unplaced: number[];
+  diagnostics: TagDiagnostic[];
+}
+
+/**
+ * Give each pin of a grid a cell. Pins with an address take theirs first, in source
+ * order. A pin whose cell is already taken, or lies outside the grid, is treated as
+ * having no address. Then the pins and blanks without one take the free cells in
+ * reading order.
+ */
+function placeInGrid(pins: readonly PinSpec[], cols: number, rows: number): GridPlacement {
+  const total = cols * rows;
+  const cells: number[] = new Array(total).fill(-1);
+  const diagnostics: TagDiagnostic[] = [];
+  const floating: number[] = [];
+  const label = (p: PinSpec) => (p.blank ? '-' : p.name);
+  pins.forEach((p, i) => {
+    if (!p.cell) {
+      floating.push(i);
+      return;
+    }
+    const at = (p.cell.row - 1) * cols + (p.cell.col - 1) + (p.cellStep ?? 0);
+    if (p.cell.col > cols || at >= total) {
+      const where = p.cell.col > cols ? cellAddress(p.cell) : cellAddress({ col: (at % cols) + 1, row: Math.floor(at / cols) + 1 });
+      diagnostics.push(warn('cell-outside-grid', `"${label(p)}" is placed at ${where}, outside the ${cols}x${rows} grid; it takes the next free cell`));
+      floating.push(i);
+    } else if (cells[at] >= 0) {
+      const other = pins[cells[at]!]!;
+      diagnostics.push(warn('cell-taken', `"${label(p)}" and "${label(other)}" both name cell ${cellAddress({ col: (at % cols) + 1, row: Math.floor(at / cols) + 1 })}; "${label(p)}" takes the next free cell`));
+      floating.push(i);
+    } else {
+      cells[at] = i;
+    }
+  });
+  const unplaced: number[] = [];
+  let next = 0;
+  for (const i of floating) {
+    while (next < total && cells[next]! >= 0) next++;
+    if (next < total) cells[next++] = i;
+    else unplaced.push(i);
+  }
+  return { cells, unplaced, diagnostics };
+}
+
 function layoutGrid(
   model: PinoutModel,
   cols: number,
@@ -373,26 +473,55 @@ function layoutGrid(
   diagnostics: TagDiagnostic[],
   colourOf: (name: string) => string,
 ): PinBoxLayout {
-  const cells = cols * rows;
-  const shown = model.pins.slice(0, cells);
-  const hidden = model.pins.slice(cells).filter((p) => !p.blank).map((p) => p.name);
+  const placement = placeInGrid(model.pins, cols, rows);
+  diagnostics.push(...placement.diagnostics);
+  const hidden = placement.unplaced.map((i) => model.pins[i]!).filter((p) => !p.blank).map((p) => p.name);
   if (hidden.length) diagnostics.push(warn('grid-full', `grid ${cols}x${rows} has no cell for ${hidden.length} pin${hidden.length === 1 ? '' : 's'}`));
-  const cellW = shown.reduce((max, p) => Math.max(max, p.blank ? 0 : widthOf(p.name)), PIN_CELL_MIN_W);
+  const cellW = placement.cells.reduce((max, i) => (i < 0 || model.pins[i]!.blank ? max : Math.max(max, widthOf(model.pins[i]!.name))), PIN_CELL_MIN_W);
   const w = PIN_GAP + cols * (cellW + PIN_GAP);
   const h = PIN_GAP + rows * (PIN_CELL_H + PIN_GAP);
-  const pins: PlacedPin[] = [];
+  const placed: { pin: number; pos: PlacedPin }[] = [];
   const blanks: BlankCell[] = [];
-  shown.forEach((p, i) => {
-    const x = PIN_GAP + (i % cols) * (cellW + PIN_GAP);
-    const y = PIN_GAP + Math.floor(i / cols) * (PIN_CELL_H + PIN_GAP);
+  placement.cells.forEach((i, at) => {
+    if (i < 0) return;
+    const p = model.pins[i]!;
+    const x = PIN_GAP + (at % cols) * (cellW + PIN_GAP);
+    const y = PIN_GAP + Math.floor(at / cols) * (PIN_CELL_H + PIN_GAP);
     if (p.blank) {
       blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
       return;
     }
-    pins.push({ name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name) });
+    placed.push({ pin: i, pos: { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name) } });
   });
+  placed.sort((a, b) => a.pin - b.pin);
+  const pins = placed.map((p) => p.pos);
   if (pins[0]) pins[0].pin1 = true;
   return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, blanks, diagnostics };
+}
+
+/**
+ * Rewrite the first `<p:…>` on a line for a grid of `cols` x `rows`: every pin gets the
+ * address of the cell it sits in now, and the pins are listed in reading order. Blank
+ * cells are left out, since every pin names its own cell. A pin the grid has no cell
+ * for stays at the end with no address, and an item that does not parse is dropped.
+ * Returns the line unchanged when it has no `<p:…>`.
+ */
+export function addressPinoutLine(line: string, cols: number, rows: number): string {
+  const m = /<p:([^>]*)>/.exec(line);
+  if (!m) return line;
+  const { model } = parsePinout(m[1]!);
+  const placement = placeInGrid(model.pins, cols, rows);
+  const item = (p: PinSpec, address: string) => `${p.role === p.name ? '' : p.role + '='}${p.name}${address}`;
+  const items: string[] = [];
+  placement.cells.forEach((i, at) => {
+    const p = model.pins[i];
+    if (p && !p.blank) items.push(item(p, '@' + cellAddress({ col: (at % cols) + 1, row: Math.floor(at / cols) + 1 })));
+  });
+  for (const i of placement.unplaced) {
+    const p = model.pins[i]!;
+    if (!p.blank) items.push(item(p, ''));
+  }
+  return line.slice(0, m.index) + '<p:' + items.join(',') + '>' + line.slice(m.index + m[0].length);
 }
 
 /**
