@@ -3443,21 +3443,22 @@ export function createMapView(
   }
   function nodeMenuEntries(key: string): NodeMenuEntry[] {
     const entries: NodeMenuEntry[] = [];
+    const editable = widthsPersist();
     if (imagesEditable() && nodeByKey(key)) entries.push({ key: 'image', label: 'Image…', group: 'Create', popup: true });
-    if (nodeIconsOn) {
+    if (nodeIconsOn && editable) {
       entries.push({ key: 'icon', label: 'Icon…', group: 'Edit', popup: true });
       if (nodeByKey(key)?.icon) entries.push({ key: 'icon-remove', label: 'Remove icon', group: 'Edit' });
     }
-    if (nodeCloudsOn && nodeByKey(key)) {
+    if (nodeCloudsOn && editable && nodeByKey(key)) {
       entries.push({ key: 'cloud', label: 'Cloud', group: 'Edit', checked: !!nodeByKey(key)?.cloud });
     }
-    if (nodeColoursOn && nodeByKey(key)) {
+    if (nodeColoursOn && editable && nodeByKey(key)) {
       entries.push(...swatchEntries('color', 'Colour', nodeByKey(key)?.color));
       // 0.6.1: Fill is always offered; turning it on without an own colour promotes the branch colour (or white).
       entries.push({ key: 'colour-fill', label: 'Fill', group: 'Edit', checked: fillShownOn(key) });
       if (nodeCloudsOn && nodeByKey(key)?.cloud) entries.push(...swatchEntries('cloud-color', 'Cloud colour', nodeByKey(key)?.cloud));
     }
-    if (nodeByKey(key) && widthsPersist()) {
+    if (nodeByKey(key) && editable) {
       entries.push({ key: 'font-code', label: 'Code', group: 'Edit', checked: nodeByKey(key)?.font === 'code' });
     }
     if (nodeCanFoldLevel(key)) entries.push({ key: 'levels', label: 'Levels…', group: 'View', popup: true });
@@ -3623,6 +3624,7 @@ export function createMapView(
   }
 
   function setNodeIcon(key: string, token: string | undefined): void {
+    if (!widthsPersist()) return;
     if (zoneNode(key)) {
       const z0 = zoneNode(key);
       const before = readStyleSnap(z0);
@@ -3745,6 +3747,7 @@ export function createMapView(
 
   /** 0.5.18 EP-39: add (neutral default) or remove the cloud owned by a node. */
   function setNodeCloud(key: string, color: string | undefined): void {
+    if (!widthsPersist()) return;
     if (zoneNode(key)) {
       const before = readStyleSnap(zoneNode(key));
       const ok = zoneStyle(key, (z) => {
@@ -3768,6 +3771,7 @@ export function createMapView(
 
   /** 0.5.19 EP-31: set or clear one node's colour token (never hex). */
   function setNodeColour(key: string, color: string | undefined): void {
+    if (!widthsPersist()) return;
     if (zoneNode(key)) {
       const before = readStyleSnap(zoneNode(key));
       const ok = zoneStyle(key, (z) => {
@@ -3845,6 +3849,7 @@ export function createMapView(
 
   /** 0.5.20 / 0.6.1: Fill toggle. With no own colour, promote the branch colour (else white) then fill. */
   function setNodeColourFill(key: string, on: boolean): boolean {
+    if (!widthsPersist()) return false;
     if (zoneNode(key)) {
       const before = readStyleSnap(zoneNode(key));
       const ok = zoneStyle(key, (z) => {
