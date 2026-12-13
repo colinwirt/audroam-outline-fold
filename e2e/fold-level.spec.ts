@@ -53,7 +53,7 @@ test.describe('fold to level: mouse and keyboard', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator(MENU)).toHaveCount(0);
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('mapHost');
-    expect(await page.evaluate(() => (window as any).__focus())).toBe('branches');
+    expect(await page.evaluate(() => String((window as any).__map.hostId((window as any).__focus())))).toBe('branches');
     // A plain click toggles exactly once.
     await hit(page, 'branches').click();
     await expect.poll(() => expanded(page, 'branches')).toBe('false');

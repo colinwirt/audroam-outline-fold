@@ -67,7 +67,7 @@ test.describe('time leaves on touch', () => {
     const p = await chromePoint(page, 't1');
     await t.tap(p.x, p.y);
     await page.waitForTimeout(650);
-    await expect.poll(() => page.evaluate(() => (window as any).__focus())).toBe('t1');
+    await expect.poll(() => page.evaluate(() => String((window as any).__map.hostId((window as any).__focus())))).toBe('t1');
     await expect(page.locator(node('t1'))).toHaveClass(/is-focused/);
     await expect(page.locator(`${node('t1')} .map-width-grip`)).toHaveCount(0);
     const b = (await page.locator(`${node('t1')} .map-pill`).boundingBox())!;
@@ -97,6 +97,6 @@ test.describe('time leaves on touch', () => {
     const menu = page.locator(`${HOST} .map-node-menu`);
     await expect(menu).toHaveCount(1);
     expect(await page.locator(`${HOST} .map-node-menu [role="menuitem"]`).allTextContents()).toEqual(['Copy jump', 'Copy link']);
-    expect(await page.evaluate(() => (window as any).__focus())).toBe('s2');
+    expect(await page.evaluate(() => String((window as any).__map.hostId((window as any).__focus())))).toBe('s2');
   });
 });

@@ -186,12 +186,15 @@ test.describe('time leaves (desktop)', () => {
     await page.waitForTimeout(150);
     await expect(page.locator('.map-width-pop')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).__serialize())).toBe(before);
-    // 1 line siblings from the note under Glaze lab: s1 and t2 are skipped.
+    // Copy to siblings from the note under Glaze lab: s1 and t2 are time leaves and are skipped,
+    // so the note is the only pill in scope and the step the pick made is the 1 line one.
     expect(await page.evaluate(() => (window as any).__map.openWidthMenu('check'))).toBe(true);
+    await page.locator('.map-width-pop button[data-choice="line"]').click();
+    await page.waitForTimeout(350);
     await page.locator('.map-width-pop button[data-choice="siblings"]').click();
     await page.waitForTimeout(350);
     const steps = await page.evaluate(() => (window as any).__widthSteps);
-    expect(steps.at(-1).kind).toBe('siblings');
+    expect(steps.map((s: { kind: string }) => s.kind)).toEqual(['line']);
     expect(steps.at(-1).keys).toEqual(['check']);
     const after: string = await page.evaluate(() => (window as any).__serialize());
     expect(after).toContain('<kind:session> <id:s1>\n');
@@ -227,6 +230,9 @@ test.describe('time leaves (desktop)', () => {
     await expectSelected(page, HOST, 't1');
     await page.keyboard.press('Shift+F10');
     await expect(menu).toHaveCount(1);
+    // Focus starts on the Edit group's Code toggle; Copy jump is the next item.
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy jump');
     await page.keyboard.press('Enter');
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe('<r:t1>');
   });

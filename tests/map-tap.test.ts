@@ -55,7 +55,8 @@ describe('swallow record (0.2.30 C1)', () => {
     const reset = src.slice(src.indexOf('function resetPointers('), src.indexOf('function schedule('));
     expect(reset).toContain('swallow = null');
     const down = src.slice(src.indexOf("host.addEventListener('pointerdown'"));
-    expect(down.slice(0, 400)).toContain('if (e.isPrimary) swallow = null');
+    const primary = down.slice(0, 700);
+    expect(primary).toMatch(/if \(e\.isPrimary\) \{\s*swallow = null;\s*ignoreNextFoldClick = false;\s*\}/);
   });
 });
 

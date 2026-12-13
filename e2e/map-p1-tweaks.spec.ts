@@ -184,10 +184,11 @@ test.describe('K3: ↗ on #N popover rows, never on jumps', () => {
 test.describe('authored (+) on a line with no id', () => {
   const shelf = (page: Page) => page.locator('#mapHost .map-node[aria-label^="Reference shelf"]');
 
-  test('validateDocument(md).doc: the line has no id, so it draws open (unchanged)', async ({ page }) => {
+  test('validateDocument(md).doc: a line without an id still loads folded with its count', async ({ page }) => {
     await open(page, `${MAP}&parse=validate`);
-    await expect(shelf(page)).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.locator('#mapHost .map-node[aria-label^="Frost dates"]')).toHaveCount(1);
+    await expect(shelf(page)).toHaveAttribute('aria-expanded', 'false');
+    await expect(shelf(page).locator('.map-fold-count')).toHaveAttribute('aria-label', '2 hidden');
+    await expect(page.locator('#mapHost .map-node[aria-label^="Frost dates"]')).toHaveCount(0);
   });
 
   test('validateDocument(md, { sessionIds: true }).doc: loads folded with its count, and unfolds', async ({ page }) => {

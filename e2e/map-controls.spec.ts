@@ -53,7 +53,8 @@ test.describe('controls: mouse and keyboard activate exactly once', () => {
     const w0 = Number(await page.locator('.map-node[data-id="view"]').getAttribute('data-text-w'));
     const p0 = await paints(page);
     await page.locator('.map-width-pop button[data-choice="wide"]').click();
-    await expect(page.locator('.map-width-pop')).toHaveCount(0);
+    // A pick applies in place and the popover stays open.
+    await expect(page.locator('.map-width-pop')).toHaveCount(1);
     await page.waitForTimeout(150);
     expect(await paints(page)).toBe(p0 + 1);
     expect(await page.evaluate(() => (window as any).__layout().nodes.view.w)).toBeGreaterThanOrEqual(w0);
@@ -75,20 +76,23 @@ test.describe('controls: mouse and keyboard activate exactly once', () => {
     const p0 = await paints(page);
     await page.locator('.map-width-pop button[data-choice="wide"]').focus();
     await page.keyboard.press('Enter');
-    await expect(page.locator('.map-width-pop')).toHaveCount(0);
+    // The pick applies once and the popover stays open on the picked item.
+    await expect(page.locator('.map-width-pop')).toHaveCount(1);
     await page.waitForTimeout(150);
     expect(await paints(page)).toBe(p0 + 1);
     expect(await expanded()).toBe('true');
     expect(await page.evaluate(() => (window as any).__layout().nodes.tasks.w)).toBeGreaterThan(0);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.map-width-pop')).toHaveCount(0);
 
     await openPopWithMouse(page, 'tasks');
     // ArrowRight moves through the items; Space activates.
-    await page.locator('.map-width-pop button[data-choice="level"]').focus();
+    await page.locator('.map-width-pop button[data-choice="wide"]').focus();
     await page.keyboard.press('ArrowRight');
-    await page.keyboard.press('ArrowRight');
+    expect(await page.evaluate(() => (document.activeElement as HTMLElement)?.dataset.choice)).toBe('auto');
     const p1 = await paints(page);
     await page.keyboard.press('Space');
-    await expect(page.locator('.map-width-pop')).toHaveCount(0);
+    await expect(page.locator('.map-width-pop')).toHaveCount(1);
     await page.waitForTimeout(150);
     expect(await paints(page)).toBe(p1 + 1);
     expect(await page.evaluate(() => (window as any).__layout().nodes.tasks?.w ?? null)).toBeNull();

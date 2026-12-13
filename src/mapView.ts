@@ -7717,7 +7717,10 @@ export function createMapView(
       trackDown(e);
       // Any new primary press is a new gesture: the last one's click swallow
       // is over, even inside the popover or the controls (0.2.30).
-      if (e.isPrimary) swallow = null;
+      if (e.isPrimary) {
+        swallow = null;
+        ignoreNextFoldClick = false;
+      }
       // A mouse press ends the touch click guard (as in bindTap).
       if ((e.pointerType || 'mouse') === 'mouse') nodeTouchTapAt = -Infinity;
       if (!isActive()) return;

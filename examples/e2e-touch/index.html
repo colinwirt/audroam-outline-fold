@@ -62,9 +62,9 @@ if (params.get('view') === 'outline') {
     getDoc: () => doc,
     setDoc: (d) => { doc = d; },
     render,
-    onNoteLinkClick: (pnid, node) => window.__notes.push({ id: node?.id ?? '', pnid }),
-    onHop: (id, node, from) => window.__hops.push({ id, from: from?.id ?? null }),
-    onThreadClick: (thread, node) => window.__threads.push({ id: node?.id ?? '', thread }),
+    onNoteLinkClick: (pnid, node) => window.__notes.push({ id: node?.writtenId ?? '', pnid }),
+    onHop: (id, node, from) => window.__hops.push({ id, from: from?.writtenId ?? null }),
+    onThreadClick: (thread, node) => window.__threads.push({ id: node?.writtenId ?? '', thread }),
   });
   tree.refresh(null);
   window.__doc = () => doc;

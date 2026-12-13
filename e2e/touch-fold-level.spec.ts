@@ -134,7 +134,7 @@ test.describe('fold to level: touch', () => {
     await expect(page.locator(MENU)).toHaveCount(0);
   });
 
-  test('a label hold still selects the text and opens no picker', async ({ page }) => {
+  test('a label hold opens no picker and starts no text selection (captions are not selectable)', async ({ page }) => {
     const t = await open(page);
     const p = centre(await box(page, '.map-node[data-id="programs"] .map-label'));
     await t.start([p]);
@@ -142,7 +142,7 @@ test.describe('fold to level: touch', () => {
     await t.end();
     await page.waitForTimeout(200);
     await expect(page.locator(MENU)).toHaveCount(0);
-    expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toContain('Programs');
+    expect(await page.evaluate(() => window.getSelection()?.toString() ?? '')).toBe('');
   });
 });
 
