@@ -44,14 +44,14 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     const groups = await page.$$eval(`${MENU} [role="group"]`, (gs) =>
       gs.map((g) => document.getElementById(g.getAttribute('aria-labelledby')!)?.textContent),
     );
-    expect(groups).toEqual(['View', 'Open']);
-    await expect(page.locator(`${MENU} [role="separator"]`)).toHaveCount(1);
+    expect(groups).toEqual(['Edit', 'View', 'Open']);
+    await expect(page.locator(`${MENU} [role="separator"]`)).toHaveCount(2);
     await expect(page.locator(`${MENU} .map-link-ext, ${MENU} a, ${MENU} svg, ${MENU} img`)).toHaveCount(0);
     expect((await page.locator(MENU).textContent()) ?? '').not.toContain('↗');
     // One menu at a time: no level picker, link or width popover.
     await expect(page.locator('#mapHost .map-level-menu, #mapHost .map-link-pop, #mapHost .map-width-pop')).toHaveCount(0);
     // Focus is on the first item.
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Levels…');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Code');
   });
 
   test('Copy jump on a line with an id copies <r:id>, writes nothing, confirms Copied', async ({ page }) => {
@@ -112,7 +112,7 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     const before = await text(page);
     expect(before).toContain('  - Kiln corner\n');
     const setsBefore = await sets(page);
-    await rightClickPill(page, '5');
+    await rightClickPill(page, '__sid-5');
     await page.locator(`${MENU} [data-item="copy-jump"]`).click();
     await expect.poll(() => clip(page)).toBe('<r:5>');
     // Written through setDoc (the host's dirty mark) and in the saved text.
@@ -134,7 +134,7 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
 
   test('the spaced jump line keeps its typed tag when it gets an id', async ({ page }) => {
     await open(page);
-    await rightClickPill(page, '6');
+    await rightClickPill(page, '__sid-6');
     await page.locator(`${MENU} [data-item="copy-jump"]`).click();
     await expect.poll(() => clip(page)).toBe('<r:6>');
     expect(await text(page)).toContain('    - Check the cones  < r : glaze >  before firing <id:6>\n');
@@ -145,21 +145,25 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     await page.locator(node('desk')).click();
     await page.keyboard.press('Shift+F10');
     await expect(page.locator(MENU)).toHaveCount(1);
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Code');
+    await page.keyboard.press('ArrowDown');
     expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy jump');
     await page.keyboard.press('ArrowDown');
     expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy link');
     await page.keyboard.press('ArrowDown');
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy jump');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Code');
     await page.keyboard.press('Escape');
     await expect(page.locator(MENU)).toHaveCount(0);
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('mapHost');
     await page.keyboard.press('ContextMenu');
     await expect(page.locator(MENU)).toHaveCount(1);
-    // Type-ahead cycles the items starting with C: Copy jump → Copy link → Copy jump.
+    // Type-ahead cycles the items starting with C: Code → Copy jump → Copy link → Code.
+    await page.keyboard.press('c');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy jump');
     await page.keyboard.press('c');
     expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy link');
     await page.keyboard.press('c');
-    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Copy jump');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Code');
     await page.keyboard.press('End');
     await page.keyboard.press('Enter');
     await expect.poll(() => clip(page)).toContain('focus=desk');
@@ -170,6 +174,8 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     await open(page);
     await page.locator(node('glaze')).click();
     await page.keyboard.press('Shift+F10');
+    await page.keyboard.press('ArrowDown');
+    expect(await page.evaluate(() => document.activeElement?.textContent)).toBe('Levels…');
     await page.keyboard.press('ArrowRight');
     await expect(page.locator(MENU)).toHaveCount(0);
     await expect(page.locator('#mapHost .map-level-menu')).toHaveCount(1);
@@ -180,9 +186,9 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     const setsBefore = await sets(page);
     const before = await text(page);
     // A line without an id: nothing applies (no id to fold or copy), so no package menu.
-    await rightClickPill(page, '5');
+    await rightClickPill(page, '__sid-5');
     await expect(page.locator(MENU)).toHaveCount(0);
-    await rightClickPill(page, '7');
+    await rightClickPill(page, '__sid-7');
     await expect(page.locator(MENU)).toHaveCount(0);
     // A line with an id still copies, and nothing is written.
     await rightClickPill(page, 'desk');
@@ -190,7 +196,7 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     await page.locator(`${MENU} [data-item="copy-jump"]`).click();
     await expect.poll(() => clip(page)).toBe('<r:desk>');
     // The API refuses a mint too.
-    const r = await page.evaluate(() => (window as any).__map.copyJump('5'));
+    const r = await page.evaluate(() => (window as any).__map.copyJump('__sid-5'));
     expect(r).toMatchObject({ ok: false, minted: false, id: null, reason: 'read-only' });
     expect(await sets(page)).toBe(setsBefore);
     expect(await text(page)).toBe(before);

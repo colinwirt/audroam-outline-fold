@@ -4,11 +4,12 @@ import { Touch } from './touch';
 /**
  * Node menu Copy jump / Copy link on a phone (0.2.39, node menu M7): a 500 ms
  * hold on the pill chrome opens it, 44 px rows, tap an item. Fixture:
- * examples/e2e-touch/copy-jump.md (fiction). Kiln corner has no id (key 5).
+ * examples/e2e-touch/copy-jump.md (fiction). Kiln corner has no id (session key __sid-5; Copy jump writes <id:5>).
  */
 
 const MAP = 'examples/e2e-touch/index.html?doc=copy-jump.md&nodemenu=1';
 const MENU = '#mapHost .map-node-menu';
+const KILN = '__sid-5';
 const node = (id: string) => `#mapHost .map-node[data-id="${id}"]`;
 
 async function open(page: Page, url = MAP) {
@@ -56,16 +57,16 @@ test.describe('node menu on touch: hold the pill, tap Copy jump / Copy link', ()
     await open(page);
     const t = await Touch.attach(page);
     const setsBefore = await page.evaluate(() => (window as any).__sets);
-    await hold(page, t, await chromePoint(page, '5'));
+    await hold(page, t, await chromePoint(page, KILN));
     const menu = page.locator(MENU);
     await expect(menu).toHaveCount(1);
     await expect(menu).toHaveAttribute('data-pointer', 'coarse');
-    expect(await page.locator(`${MENU} [role="menuitem"]`).allTextContents()).toEqual(['Copy jump', 'Copy link']);
+    expect(await page.locator(`${MENU} [role="menuitem"]`).allTextContents()).toEqual(['Levels…', 'Copy jump', 'Copy link']);
     for (const b of await page.locator(`${MENU} [role="menuitem"]`).all()) {
       expect((await b.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     }
     // The lift neither closed it nor toggled anything; the held node is selected.
-    expect(await page.evaluate(() => (window as any).__focus())).toBe('5');
+    expect(await page.evaluate(() => (window as any).__focus())).toBe(KILN);
     await tapItem(page, t, 'copy-jump');
     await expect(menu).toHaveCount(0);
     await expect.poll(() => clip(page)).toBe('<r:5>');
@@ -107,11 +108,13 @@ test.describe('node menu on touch: hold the pill, tap Copy jump / Copy link', ()
     await expect(page.locator(MENU)).toHaveCount(0);
   });
 
-  test('read-only: a hold on a line without an id opens nothing and mints nothing', async ({ page }) => {
+  test('read-only: a hold on a line without an id offers only Levels… and mints nothing', async ({ page }) => {
     await open(page, `${MAP}&readonly=1`);
     const t = await Touch.attach(page);
     const before: string = await page.evaluate(() => (window as any).__serialize());
-    await hold(page, t, await chromePoint(page, '5'));
+    await hold(page, t, await chromePoint(page, KILN));
+    expect(await page.locator(`${MENU} [role="menuitem"]`).allTextContents()).toEqual(['Levels…']);
+    await page.keyboard.press('Escape');
     await expect(page.locator(MENU)).toHaveCount(0);
     await hold(page, t, await chromePoint(page, 'desk'));
     expect(await page.locator(`${MENU} [role="menuitem"]`).allTextContents()).toEqual(['Copy jump', 'Copy link']);
@@ -126,8 +129,8 @@ test.describe('0.2.44 gesture arbiter: long-press vs pan', () => {
   test('a jittery long-press opens the menu and does not pan', async ({ page }) => {
     await open(page);
     const t = await Touch.attach(page);
-    const p = await chromePoint(page, '5');
-    const before = await pillAt(page, '5');
+    const p = await chromePoint(page, KILN);
+    const before = await pillAt(page, KILN);
     await t.start([p]);
     // Back-and-forth wobble that passes the 10 px slop but has no direction.
     const xs = [4, -6, 11, -11, 12, -9, 6, -3, 0];
@@ -139,7 +142,7 @@ test.describe('0.2.44 gesture arbiter: long-press vs pan', () => {
     await t.end();
     await page.waitForTimeout(200);
     await expect(page.locator(MENU)).toHaveCount(1);
-    const after = await pillAt(page, '5');
+    const after = await pillAt(page, KILN);
     expect(Math.abs(after.x - before.x)).toBeLessThan(1);
     expect(Math.abs(after.y - before.y)).toBeLessThan(1);
   });
@@ -147,8 +150,8 @@ test.describe('0.2.44 gesture arbiter: long-press vs pan', () => {
   test('a deliberate pan from the pill pans and never opens the menu', async ({ page }) => {
     await open(page);
     const t = await Touch.attach(page);
-    const p = await chromePoint(page, '5');
-    const before = await pillAt(page, '5');
+    const p = await chromePoint(page, KILN);
+    const before = await pillAt(page, KILN);
     await t.start([p]);
     for (let i = 1; i <= 10; i++) {
       await t.move([{ x: p.x - 4 * i, y: p.y - i }]);
@@ -158,7 +161,7 @@ test.describe('0.2.44 gesture arbiter: long-press vs pan', () => {
     await t.end();
     await page.waitForTimeout(300);
     await expect(page.locator(MENU)).toHaveCount(0);
-    const after = await pillAt(page, '5');
+    const after = await pillAt(page, KILN);
     expect(before.x - after.x).toBeGreaterThan(20);
   });
 });
