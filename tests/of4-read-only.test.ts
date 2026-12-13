@@ -107,8 +107,10 @@ describe('createOutlineDoc with an of4 note', () => {
     const { doc, refused } = open(`${inInfo.replace('Garden <id:garden>', 'Garden <id:garden> (+)')}`);
     const water = doc.root().nodes[0]!.children![0]!;
     expect(doc.toggleTask(water.sessionKey)).toBeNull();
-    expect(doc.toggleFold(doc.root().nodes[0]!.sessionKey)).toBeNull();
-    expect(doc.setFoldLevel(1)).toBe(false);
+    const before = doc.getText();
+    doc.setText(before.replace('Garden <id:garden> (+)', 'Garden <id:garden>'), { source: 'map', reason: 'text' });
+    doc.setText(before.replace('Water <id:water>', 'Water <id:water> (+)'), { source: 'map', reason: 'text' });
+    expect(doc.getText()).toBe(before);
     expect(refused).toHaveLength(3);
     expect(doc.getText()).toContain('Water <id:water>');
     expect(doc.getText()).toContain('[ ] Water');

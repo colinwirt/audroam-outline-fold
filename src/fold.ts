@@ -38,6 +38,30 @@ export function toggleFold(doc: OutlineFoldDoc, key: SessionKey): OutlineFoldDoc
   return next;
 }
 
+/** Set `node.collapsed` on the nodes with these session keys. Leaves stay open. */
+export function setCollapsed(doc: OutlineFoldDoc, keys: Iterable<SessionKey>, collapsed: boolean): OutlineFoldDoc {
+  const next = cloneDoc(doc);
+  for (const key of keys) {
+    const node = findBySessionKey(next.nodes, key);
+    if (node?.children?.length) node.collapsed = collapsed;
+  }
+  return next;
+}
+
+/** One line per foldable node: its session key and whether it is collapsed. */
+export function foldSignature(doc: OutlineFoldDoc): string {
+  const out: string[] = [];
+  const walk = (nodes: OutlineNode[] | undefined) => {
+    for (const n of nodes ?? []) {
+      if (!n.children?.length) continue;
+      out.push(`${n.sessionKey}:${n.collapsed === true ? 1 : 0}`);
+      walk(n.children);
+    }
+  };
+  walk(doc.nodes);
+  return out.join('\n');
+}
+
 /** Expand-level argument: digit 0–9, or expand-all. */
 export type ExpandLevel = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | '*' | 'all';
 

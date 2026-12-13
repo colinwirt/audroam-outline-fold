@@ -420,7 +420,8 @@ describe('mapView wiring (source checks)', () => {
     expect(apply).toContain('const rootUnder = findNode(doc.nodes, local)?.sessionKey');
     expect(apply).toContain('setExpandLevel(doc, level, rootUnder ? { under: rootUnder } : {})');
     expect(apply).not.toContain('assignPersistentId');
-    expect(apply.match(/setDoc\(/g)?.length).toBe(1);
+    expect(apply.match(/writeFold\(/g)?.length).toBe(1);
+    expect(apply).not.toContain('setDoc(');
   });
 
   it('the menu, ring and live region survive paint', () => {

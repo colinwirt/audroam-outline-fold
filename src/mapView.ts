@@ -25,7 +25,8 @@ import {
 } from './linkPop.js';
 import { noteLinkHrefs, type NoteUriOptions } from './linkTemplates.js';
 import {
-  toggleFold,
+  foldSignature,
+  setCollapsed,
   isCollapsed,
   setExpandLevel,
 } from './fold.js';
@@ -454,16 +455,11 @@ export interface MapViewOptions {
    *  text side resolves it against the whole note. A number is the 0.5.14 ordinal. */
   onMainTaskToggle?: (id: string, ref?: MapNodeRef | number, to?: TaskState | null) => { from: TaskState | null; to: TaskState | null } | null;
   /**
-   * Flip one node's collapsed marker in the note text. The id is a session key.
-   * When this is set, a fold does not call `setDoc`: the host's tree copy can
-   * drop the marker. Null means the line was not edited.
+   * How toolbar Levels and level keys with nothing selected count rows.
+   * \`below-roots\` (default): Level N shows the roots and N rows below them.
+   * \`from-roots\`: Level N shows N rows, the roots being row 1.
    */
-  onMainFoldToggle?: (id: string) => { collapsed: boolean } | null;
-  /**
-   * Write a level command into the note text. `under` is a session key.
-   * When this is set, the level does not call `setDoc`. False means no line changed.
-   */
-  onMainFoldLevel?: (level: number | string, under?: string) => boolean;
+  wholeMapLevels?: 'below-roots' | 'from-roots';
   /**
    * When false, Map task clicks and the `t` shortcut are ignored (announce
    * "Task toggle is read-only"). Default true. Same idea as Outline `allowTaskToggle`.
@@ -749,6 +745,15 @@ export interface MapViewHandle {
   redoMapEdit: () => boolean;
   /** Apply a level under a node, as a menu pick does (anchors the handle, announces). */
   applyFoldLevel: (id: string, level: FoldLevelKey) => void;
+  /** Fold nodes by id or session key. Writes node.collapsed through setDoc. False when nothing changed. */
+  fold: (ids: string | readonly string[]) => boolean;
+  /** Unfold nodes by id or session key. Writes node.collapsed through setDoc. False when nothing changed. */
+  unfold: (ids: string | readonly string[]) => boolean;
+  /**
+   * Fold to a level. With an id the level counts from its target: a parent is its own target,
+   * a leaf targets its parent. Without one it is the whole map. Writes node.collapsed through setDoc.
+   */
+  foldTo: (level: FoldLevelKey | number, id?: string | null) => boolean;
   /** Show or hide secondary chrome (counts, key hints); see `details`. */
   setDetails: (on: boolean) => void;
   /** 0.5.20 / 0.6.1: Fill (wash) on/off; promotes branch colour (or white) when the node has none. */
@@ -1810,7 +1815,10 @@ const findNodeById = findNode;
 const parentOfId = parentOf;
 const patchNodeTitleById = patchNodeTitle;
 const isCollapsedById = isCollapsed;
-const toggleFoldById = toggleFold;
+const setCollapsedByKey = setCollapsed;
+/** A click inside any of these keeps the selection; a click anywhere else in the Map clears it. */
+const EMPTY_CLICK_KEEPS =
+  '.map-region, .map-region-tool, .map-pin, .map-pin-wire-hit, .map-pin-box, .of-net-bar, .of-map-controls, .map-level-menu, .map-node-menu, .map-width-pop, .map-link-pop, .map-toast, .map-copied, .of-colour-palette, button, input, textarea, select, [contenteditable="true"]';
 const toggleTaskById = toggleTask;
 const setExpandLevelById = setExpandLevel;
 
@@ -2064,7 +2072,8 @@ export function createMapView(
   const isCollapsed = (doc: OutlineFoldDoc, id: string) =>
     isCollapsedById(doc, sessionKeyFromAttribute(toKey(id)));
   const asSession = (id: string) => sessionKeyFromAttribute(toKey(id));
-  const toggleFold = (doc: OutlineFoldDoc, id: string) => toggleFoldById(doc, asSession(id));
+  const setCollapsed = (doc: OutlineFoldDoc, ids: readonly string[], collapsed: boolean) =>
+    setCollapsedByKey(doc, ids.map(asSession), collapsed);
   const toggleTask = (doc: OutlineFoldDoc, id: string) => toggleTaskById(doc, asSession(id));
   const setExpandLevel = (doc: OutlineFoldDoc, level: Parameters<typeof setExpandLevelById>[1], o?: Parameters<typeof setExpandLevelById>[2]) =>
     setExpandLevelById(doc, level, o?.under ? { ...o, under: asSession(o.under) } : o);
@@ -2626,20 +2635,7 @@ export function createMapView(
       return false;
     };
     walk(doc.nodes);
-    if (opts.onMainFoldToggle) {
-      for (const a of path) {
-        if (isCollapsed(getDoc(), a.sessionKey)) commitFoldToggle(a.sessionKey);
-      }
-    } else {
-      let unfolded = false;
-      for (const a of path) {
-        if (isCollapsed(doc, a.sessionKey)) {
-          doc = toggleFold(doc, a.sessionKey);
-          unfolded = true;
-        }
-      }
-      if (unfolded) setDoc(doc);
-    }
+    unfoldKeys(path.filter((a) => isCollapsed(doc, a.sessionKey)).map((a) => a.sessionKey));
     setFocusId(focusTarget);
     focusMapForKeys();
     userCamGesture = false;
@@ -3249,15 +3245,8 @@ export function createMapView(
     cancelFollowAnim();
     userCamGesture = true;
     pendingFollow = null;
-    if (opts.onMainFoldLevel) {
-      // The text gains the markers before focus. A focus write-back then
-      // copies the folded note, not the note from before the pick.
-      if (!commitFoldLevel(doc, level, rootUnder)) return;
-      if (getFocusId() !== id) setFocusId(id);
-    } else {
-      if (getFocusId() !== id) setFocusId(id);
-      setDoc(next);
-    }
+    writeFold(next);
+    if (getFocusId() !== id) setFocusId(id);
     onChange?.();
     announce(foldLevelAnnouncement(picker, level));
   }
@@ -3265,7 +3254,7 @@ export function createMapView(
   /** Toolbar Levels (L8): every root, counted from the root, first root's handle anchored. */
   function setWholeMapLevel(level: WholeMapLevel): void {
     const doc = getDoc();
-    const next = wholeMapLevelDoc(doc, level);
+    const next = setExpandLevel(doc, wholeMapArg(level));
     const root = (doc.nodes || []).find((n) => hasKids(n));
     const r = root ? handleRect(root.sessionKey) : null;
     pendingLevelAnchor =
@@ -3283,19 +3272,9 @@ export function createMapView(
     userCamGesture = true;
     pendingFollow = null;
     closeLevelMenu(false);
-    const levelArg = level === '*' ? '*' : level + 1;
-    if (!commitFoldLevel(doc, levelArg)) setDoc(next);
-    // A cloud's inner doc is not the root doc. Its stored fold was left as it
-    // was, so Level 2 opened one branch and left the sibling shut. The region
-    // root is one step down from the anchor, so the button number is the
-    // setExpandLevel argument (the root doc uses level + 1).
-    for (const h of regionHosts()) {
-      if (regionLocked(h)) continue;
-      rfold.setRegionFolded(h.id, false);
-      rfold.setLevel(h.id, h.doc!, level === '*' ? '*' : level);
-    }
+    foldTo(level);
     onChange?.();
-    announce(wholeMapAnnouncement(next, level));
+    announce(wholeMapAnnouncement(getDoc(), level));
   }
 
 
@@ -4280,20 +4259,7 @@ export function createMapView(
       return false;
     };
     walk(doc.nodes);
-    if (opts.onMainFoldToggle) {
-      for (const a of path) {
-        if (isCollapsed(getDoc(), a.sessionKey)) commitFoldToggle(a.sessionKey);
-      }
-    } else {
-      let unfolded = false;
-      for (const a of path) {
-        if (isCollapsed(doc, a.sessionKey)) {
-          doc = toggleFold(doc, a.sessionKey);
-          unfolded = true;
-        }
-      }
-      if (unfolded) setDoc(doc);
-    }
+    unfoldKeys(path.filter((a) => isCollapsed(doc, a.sessionKey)).map((a) => a.sessionKey));
     setFocusId(id);
     userCamGesture = false;
     pendingFollow = { kind: 'focus' };
@@ -5063,6 +5029,7 @@ export function createMapView(
     const g = t?.closest?.('.map-region-node');
     if (!g || !host.contains(g)) {
       if (t?.closest?.('.map-node')) setRegionFocus(null);
+      else if (!t?.closest?.(EMPTY_CLICK_KEEPS)) clearSelection();
       return;
     }
     const key = g.getAttribute('data-scoped-id') || '';
@@ -5082,12 +5049,23 @@ export function createMapView(
       focusMapForKeys();
       setRegionFocus(key);
       applyTaskToggle(key);
-    } else if (t?.closest?.('.map-fold-hit, .map-fold-indicator') || g.classList.contains('map-region-root')) activateRegionFold(key);
+    } else if (t?.closest?.('.map-fold-hit, .map-fold-indicator') || g.classList.contains('map-region-root')) {
+      focusMapForKeys();
+      setRegionFocus(key);
+      activateRegionFold(key);
+    }
     else {
       focusMapForKeys();
       setRegionFocus(key);
     }
   });
+  function clearSelection(): void {
+    const had = !!regionFocus || !!getFocusId();
+    setRegionFocus(null);
+    if (!had) return;
+    setFocusId('');
+    paint();
+  }
   function hostOf(region: string): RegionHostSpec | undefined {
     return regionHosts().find((h) => h.id === region);
   }
@@ -5307,6 +5285,16 @@ export function createMapView(
     }
     if (e.key === '*' || (e.key >= '0' && e.key <= '9')) {
       stop();
+      if (!h.parent) {
+        const level = e.key === '*' ? '*' : Number(e.key);
+        const target = levelTargetNode(getDoc(), h.anchor);
+        if (target) {
+          foldTo(level, target.sessionKey);
+          onChange?.();
+          announce(levelTargetAnnouncement(target, level));
+        }
+        return;
+      }
       if (!doc || regionLocked(h)) {
         if (isRoot) activateRegionFold(h.id);
         return;
@@ -5755,33 +5743,111 @@ export function createMapView(
     return parts.join(',');
   }
 
-  /** Copy `collapsed` onto the host's tree. A text commit does not replace that object. */
-  function copyCollapsed(live: OutlineFoldDoc, desired: OutlineFoldDoc): void {
-    const walk = (list?: OutlineNode[]) => {
-      for (const n of list ?? []) {
-        const src = findNodeById(desired.nodes, n.sessionKey);
-        if (src) n.collapsed = src.collapsed === true;
-        if (n.children?.length) walk(n.children);
-      }
-    };
-    walk(live.nodes);
-  }
-
-  function commitFoldToggle(key: string): { collapsed: boolean } | null {
-    if (!opts.onMainFoldToggle) return null;
-    const via = opts.onMainFoldToggle(key);
-    if (!via) return null;
-    const live = findNode(getDoc().nodes, key);
-    if (live) live.collapsed = via.collapsed;
-    return via;
-  }
-
-  function commitFoldLevel(base: OutlineFoldDoc, level: number | string, under?: string): boolean {
-    if (!opts.onMainFoldLevel) return false;
-    const desired = setExpandLevel(base, level, under ? { under: asSession(under) } : {});
-    if (!opts.onMainFoldLevel(level, under)) return false;
-    copyCollapsed(getDoc(), desired);
+  /** The one fold write: node.collapsed on a new doc, handed to setDoc. False when no fold changed. */
+  function writeFold(next: OutlineFoldDoc): boolean {
+    if (foldSignature(getDoc()) === foldSignature(next)) return false;
+    setDoc(next);
     return true;
+  }
+
+  function writeCollapsed(keys: readonly string[], collapsed: boolean): boolean {
+    if (!keys.length) return false;
+    return writeFold(setCollapsed(getDoc(), keys, collapsed));
+  }
+
+  function unfoldKeys(keys: readonly string[]): boolean {
+    return writeCollapsed(keys, false);
+  }
+
+  function idsToKeys(ids: string | readonly string[]): string[] {
+    const doc = getDoc();
+    const out: string[] = [];
+    for (const id of typeof ids === 'string' ? [ids] : ids) {
+      const n = findNode(doc.nodes, id);
+      if (n) out.push(n.sessionKey);
+    }
+    return out;
+  }
+
+  /** The node a level acts on: a parent itself, a leaf its parent. */
+  function levelTargetNode(doc: OutlineFoldDoc, id: string): OutlineNode | null {
+    const n = findNode(doc.nodes, id);
+    if (!n) return null;
+    if (hasKids(n)) return n;
+    return parentOf(doc.nodes, n.sessionKey) ?? null;
+  }
+
+  function levelTargetAnnouncement(target: OutlineNode, level: number | '*'): string {
+    const title = (target.title || '').trim() || 'Node';
+    if (level === '*') return `${title} open to all levels.`;
+    if (level === 0) return `${title} folded.`;
+    return `${title} folded to level ${level}.`;
+  }
+
+  function wholeMapArg(level: number | '*'): number | '*' {
+    if (level === '*') return '*';
+    if (opts.wholeMapLevels === 'from-roots') return Math.max(1, level);
+    return level === 0 ? 1 : level + 1;
+  }
+
+  /** Rows of an open sealed region shown for a level, from the depth of its anchor. */
+  function levelRegions(target: OutlineNode | null, level: number | '*'): void {
+    const doc = getDoc();
+    const depth = new Map<string, number>();
+    const walk = (n: OutlineNode, d: number) => {
+      for (const k of [n.sessionKey, n.writtenId]) if (k != null) depth.set(String(k), d);
+      for (const c of n.children || []) walk(c, d + 1);
+    };
+    if (target) walk(target, 0);
+    else for (const r of doc.nodes || []) walk(r, opts.wholeMapLevels === 'from-roots' ? 1 : 0);
+    for (const h of regionHosts()) {
+      if (regionLocked(h) || h.parent) continue;
+      const k = depth.get(String(h.anchor));
+      if (k === undefined) continue;
+      if (level === '*') {
+        rfold.setRegionFolded(h.id, false);
+        rfold.setLevel(h.id, h.doc!, '*');
+        continue;
+      }
+      const rows = level - k;
+      if (rows <= 0) rfold.setRegionFolded(h.id, true);
+      else {
+        rfold.setRegionFolded(h.id, false);
+        rfold.setLevel(h.id, h.doc!, Math.min(9, rows) as 1);
+      }
+    }
+  }
+
+  function foldTo(level: FoldLevelKey | number, id?: string | null): boolean {
+    const doc = getDoc();
+    const lv: number | '*' = level === '*' ? '*' : Number(level);
+    if (lv !== '*' && (!Number.isInteger(lv) || lv < 0 || lv > 9)) return false;
+    const target = id ? levelTargetNode(doc, id) : null;
+    if (id && !target) return false;
+    const next = target ? setExpandLevel(doc, lv, { under: target.sessionKey }) : setExpandLevel(doc, wholeMapArg(lv));
+    const wrote = writeFold(next);
+    levelRegions(target, lv);
+    return wrote;
+  }
+
+  function wholeMapLevelNow(doc: OutlineFoldDoc): WholeMapLevel | null {
+    if (opts.wholeMapLevels !== 'from-roots') return currentWholeMapLevel(doc);
+    const sig = (d: OutlineFoldDoc) => {
+      const out: string[] = [];
+      const walk = (nodes: OutlineNode[] | undefined) => {
+        for (const n of nodes || []) {
+          out.push(n.sessionKey);
+          if (!n.collapsed) walk(n.children);
+        }
+      };
+      walk(d.nodes);
+      return out.join('\n');
+    };
+    const now = sig(doc);
+    for (const level of ['*', 1, 2, 3] as const) {
+      if (sig(setExpandLevel(doc, level)) === now) return level;
+    }
+    return null;
   }
 
   function applyTaskToggle(id: string): void {
@@ -5985,11 +6051,7 @@ export function createMapView(
       userCamGesture = false;
       if (n && hasKids(n)) {
         const wasCollapsed = isCollapsed(getDoc(), n.sessionKey);
-        if (opts.onMainFoldToggle) {
-          if (!commitFoldToggle(n.sessionKey)) return;
-        } else {
-          setDoc(toggleFold(getDoc(), n.sessionKey));
-        }
+        if (!writeCollapsed([n.sessionKey], !wasCollapsed)) return;
         pendingFollow = wasCollapsed ? { kind: 'expand', focusId: n.sessionKey } : null;
       }
       onChange?.();
@@ -8544,8 +8606,7 @@ export function createMapView(
         if (selected && hasKids(n!)) {
           e.preventDefault();
           const wasCollapsed = isCollapsed(doc, n!.sessionKey);
-          if (opts.onMainFoldToggle) commitFoldToggle(n!.sessionKey);
-          else setDoc(toggleFold(doc, n!.sessionKey));
+          writeCollapsed([n!.sessionKey], !wasCollapsed);
           // Keep the selection (and newly shown kids) in view, like circle-+.
           userCamGesture = false;
           pendingFollow = wasCollapsed
@@ -8553,27 +8614,16 @@ export function createMapView(
             : { kind: 'focus' };
           onChange?.();
         }
-      } else if (e.key === '*') {
-        if (!selected) return;
+      } else if (e.key === '*' || (e.key >= '0' && e.key <= '9')) {
         e.preventDefault();
-        // Expand-all relative to selection (subtree), not whole forest.
-        if (!commitFoldLevel(doc, '*', n!.sessionKey)) {
-          setDoc(setExpandLevel(doc, '*', { under: n!.sessionKey }));
-        }
+        const level = e.key === '*' ? '*' : Number(e.key);
+        const target = n ? levelTargetNode(doc, n.sessionKey) : null;
+        if (n && !target) return;
+        foldTo(level, target?.sessionKey ?? null);
         userCamGesture = false;
-        pendingFollow = { kind: 'expand', focusId };
+        pendingFollow = target && e.key !== '0' ? { kind: 'expand', focusId: target.sessionKey } : target ? { kind: 'focus' } : null;
         onChange?.();
-      } else if (e.key >= '0' && e.key <= '9') {
-        if (!selected) return;
-        e.preventDefault();
-        // Digit N = depth under the selected node (1 = show its children).
-        if (!commitFoldLevel(doc, Number(e.key), n!.sessionKey)) {
-          setDoc(setExpandLevel(doc, Number(e.key), { under: n!.sessionKey }));
-        }
-        userCamGesture = false;
-        pendingFollow =
-          e.key === '0' ? { kind: 'focus' } : { kind: 'expand', focusId };
-        onChange?.();
+        announce(target ? levelTargetAnnouncement(target, level) : wholeMapAnnouncement(getDoc(), level === 0 ? 1 : (level as number | '*')));
       }
     };
     // Keydown on the stable focus owner (host) — events from any descendant
@@ -8689,6 +8739,21 @@ export function createMapView(
     undoMapEdit,
     redoMapEdit,
     applyFoldLevel,
+    fold: (ids: string | readonly string[]) => {
+      const ok = writeCollapsed(idsToKeys(ids), true);
+      if (ok) onChange?.();
+      return ok;
+    },
+    unfold: (ids: string | readonly string[]) => {
+      const ok = writeCollapsed(idsToKeys(ids), false);
+      if (ok) onChange?.();
+      return ok;
+    },
+    foldTo: (level: FoldLevelKey | number, id?: string | null) => {
+      const ok = foldTo(level, id);
+      onChange?.();
+      return ok;
+    },
     setWholeMapLevel,
     setDetails,
     setNodeColourFill,
@@ -8702,7 +8767,7 @@ export function createMapView(
     setThumbWidth,
     nodeMenuEntries: (id: string) => nodeMenuEntries(id),
     details: () => host.classList.contains('of-details'),
-    currentWholeMapLevel: () => currentWholeMapLevel(getDoc()),
+    currentWholeMapLevel: () => wholeMapLevelNow(getDoc()),
     onPaint: (fn: () => void) => {
       paintListeners.add(fn);
       return () => {

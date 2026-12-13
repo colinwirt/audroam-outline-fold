@@ -11,7 +11,7 @@
  * the doc dirty, keeps the auto-ct slot in the text, and schedules a retry `save-needed`.
  */
 import { parse } from './parse.js';
-import { findBySessionKey, setCollapsedAtLines, setExpandLevel as applyExpandLevel, type ExpandLevel } from './fold.js';
+import { findBySessionKey, type ExpandLevel } from './fold.js';
 import { sessionKeyFromAttribute, type SessionKey } from './ids.js';
 import { nextTaskState, setTaskAtLine, toggleTaskAtLine } from './task.js';
 import { resolveMapRef, type MapNodeRef } from './mapRef.js';
@@ -160,16 +160,6 @@ export interface OutlineDocHandle {
   toggleRegionTask(id: string, to?: TaskState | null): boolean;
   /** 0.4.15: cycle a main-doc task marker as a one-line text edit (never re-serialises). Pass `to` to set or remove (`null`) the marker. */
   toggleTask(id: string, ref?: MapNodeRef | number, to?: TaskState | null): { from: TaskState | null; to: TaskState | null } | null;
-  /**
-   * Flip one node's collapsed marker as a text edit. The key is a session key.
-   * A leaf is left alone. Null when the line was not edited.
-   */
-  toggleFold(id: string): { collapsed: boolean } | null;
-  /**
-   * Write `collapsed` for a level command into the text. `under` is a session key.
-   * False when no line changed.
-   */
-  setFoldLevel(level: ExpandLevel | number | string, under?: string): boolean;
   mapOptions(onUnlock?: (region: RegionId) => void, onMore?: (branchId: string, rect: DOMRect) => void): {
     sessionIndex: SessionIndex;
     getRegionHosts: () => RegionHostSpec[];
@@ -182,8 +172,6 @@ export interface OutlineDocHandle {
     onRegionStyle: (id: string) => void;
     onRegionFoldSync: (region: string) => void;
     onMainTaskToggle: (id: string, ref?: MapNodeRef | number, to?: TaskState | null) => { from: TaskState | null; to: TaskState | null } | null;
-    onMainFoldToggle: (id: string) => { collapsed: boolean } | null;
-    onMainFoldLevel: (level: ExpandLevel | number | string, under?: string) => boolean;
   };
   unlock(branchId: string, anchorEl?: HTMLElement | null, o?: { label?: string; container?: HTMLElement; inline?: boolean }): Promise<boolean>;
   lock(branchId: string | 'all', reason?: LockReason): Promise<void>;
@@ -446,11 +434,6 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
   }
 
   /** One text edit: collapsed markers on the given lines, nothing else. */
-  function writeCollapsed(current: OutlineFoldDoc, edits: ReadonlyMap<number, boolean>): string | null {
-    const marker = current.frontmatter?.collapsedMarker ?? '(+)';
-    return setCollapsedAtLines(text, edits, marker, current.frontmatter?.expandedMarker);
-  }
-
   const handle: OutlineDocHandle = {
     getText: () => text,
     mintId: () => ids.mint(scopes()),
@@ -618,49 +601,6 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
       handle.setText(r.text, { source: 'map', reason: 'text' });
       return { from: r.from, to: r.to };
     },
-    toggleFold(id) {
-      if (refuseEdit()) return null;
-      const current = rootNow();
-      const node = findBySessionKey(current.nodes, sessionKeyFromAttribute(id));
-      if (!node?.children?.length) return null;
-      const line = index.lineOf(node.sessionKey);
-      if (line == null) return null;
-      const collapsed = !node.collapsed;
-      const next = writeCollapsed(current, new Map([[line, collapsed]]));
-      if (next == null) return null;
-      // Same gate as a tick: source 'map' is one text edit. A host that
-      // re-reads the text still sees the marker on this line.
-      handle.setText(next, { source: 'map', reason: 'text' });
-      return { collapsed };
-    },
-    setFoldLevel(level, under) {
-      if (refuseEdit()) return false;
-      const current = rootNow();
-      let underKey: SessionKey | undefined;
-      if (under) {
-        const anchor = findBySessionKey(current.nodes, sessionKeyFromAttribute(under));
-        if (!anchor) return false;
-        underKey = anchor.sessionKey;
-      }
-      const desired = applyExpandLevel(current, level, underKey ? { under: underKey } : {});
-      const edits = new Map<number, boolean>();
-      const walk = (list?: OutlineNode[]) => {
-        for (const n of list ?? []) {
-          if (!n.children?.length) continue;
-          const want = findBySessionKey(desired.nodes, n.sessionKey);
-          if (want && want.collapsed !== n.collapsed) {
-            const line = index.lineOf(n.sessionKey);
-            if (line != null) edits.set(line, want.collapsed);
-          }
-          walk(n.children);
-        }
-      };
-      walk(current.nodes);
-      const next = writeCollapsed(current, edits);
-      if (next == null) return false;
-      handle.setText(next, { source: 'map', reason: 'text' });
-      return true;
-    },
     sessionIndex: () => { rootNow(); return index; },
     lineOf: (k) => { rootNow(); const key = index.resolve(k); return key ? index.lineOf(key) : null; },
     keyAtLine: (line) => { rootNow(); return index.keyAtLine(line); },
@@ -695,8 +635,6 @@ export function createOutlineDoc(o: OutlineDocOptions): OutlineDocHandle {
         onRegionStyle: (id) => { if (handle.regionNode(id)) sessions.markChanged(handle.scoped(id).region); },
         onRegionFoldSync: (region) => writeInnerFold(region),
         onMainTaskToggle: (id, ref, to) => handle.toggleTask(id, ref, to),
-        onMainFoldToggle: (id) => handle.toggleFold(id),
-        onMainFoldLevel: (level, under) => handle.setFoldLevel(level, under),
       };
     },
     unlock(branchId, anchorEl, opt = {}) {
