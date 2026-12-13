@@ -98,7 +98,7 @@ The viewer chrome shows **Package** / **Viewer** / **Git** build stamps (injecte
 
 The example outlines ship no ciphertext, no keyring and no password. Rows that would hold secrets are plain titles; sealing is shown only on the [Secure quick start](./examples/secure-quickstart/) page, with a key you create there and which stays in memory. If you load an outline with real sealed rows into the viewer, a row's lock asks for that key's passphrase on an empty card. All example names, places and numbers are made up.
 
-Source outlines: [examples/outline-demo.md](./examples/outline-demo.md) · [examples/solar-system/solar-system.md](./examples/solar-system/solar-system.md) (+ [layout sidecar](./examples/solar-system/solar-system.layout.json)) · [examples/fixtures/](./examples/fixtures/).
+Source outlines: [examples/outline-demo.md](./examples/outline-demo.md) · [examples/solar-system/solar-system.md](./examples/solar-system/solar-system.md) (+ [layout sidecar](./examples/solar-system/solar-system.layout.json)) · [examples/fixtures/](./examples/fixtures/) · [examples/how-to-map/how-to-map.md](./examples/how-to-map/how-to-map.md) (How to map).
 
 ## Grammar (v0.2) — lean lines + trailer payloads
 
