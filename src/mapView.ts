@@ -196,6 +196,7 @@ import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.j
 import { pinWires, pinWiresSvg, type WirePort } from './pinWires.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
+import { readNetRecords } from './netEdits.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -2314,15 +2315,18 @@ export function createMapView(
     const vp = hostViewport();
     if (!content) return;
     const pad = DEFAULT_CAM_PADDING_PX;
+    const bar = host.querySelector<HTMLElement>(':scope > .of-net-bar');
+    const cover = bar && !bar.hidden ? Math.max(0, vp.h - (bar.getBoundingClientRect().top - host.getBoundingClientRect().top)) : 0;
+    const vh = Math.max(1, vp.h - cover);
     const fitK = Math.min(
       (vp.w - pad * 2) / Math.max(1, content.w),
-      (vp.h - pad * 2) / Math.max(1, content.h),
+      (vh - pad * 2) / Math.max(1, content.h),
     );
     const k = Math.max(CAM_MIN, Math.min(1, fitK));
     const target = hardCam({
       k,
       x: (vp.w - content.w * k) / 2 - content.x * k,
-      y: (vp.h - content.h * k) / 2 - content.y * k,
+      y: (vh - content.h * k) / 2 - content.y * k,
     });
     animateCamTo(target, 250);
   }
@@ -6473,6 +6477,32 @@ export function createMapView(
         onChange,
         paint: () => paint(),
         pushUndo: pushDataStep,
+        undo: undoMapEdit,
+        reveal: (net, coverTop) => {
+          const hostRect = host.getBoundingClientRect();
+          const limit = coverTop - hostRect.top - 8;
+          let bottom = -Infinity;
+          let top = Infinity;
+          host.querySelectorAll<SVGGraphicsElement>(`.map-pin-wire[data-net="${CSS.escape(net)}"]`).forEach((w) => {
+            const r = w.getBoundingClientRect();
+            bottom = Math.max(bottom, r.bottom - hostRect.top);
+            top = Math.min(top, r.top - hostRect.top);
+          });
+          const pins = readNetRecords(getDoc()).find((n) => n.name === net)?.pins ?? [];
+          for (const a of pins) {
+            const el = host.querySelector<SVGGraphicsElement>(`.map-pin[data-pin-anchor="${CSS.escape(a)}"]`);
+            if (!el) continue;
+            const r = el.getBoundingClientRect();
+            bottom = Math.max(bottom, r.bottom - hostRect.top);
+            top = Math.min(top, r.top - hostRect.top);
+          }
+          if (bottom === -Infinity) return;
+          let dy = 0;
+          if (bottom > limit) dy = limit - bottom;
+          if (top + dy < 8) dy = 8 - top;
+          if (Math.abs(dy) < 1) return;
+          animateCamTo(hardCam({ x: cam.x, y: cam.y + dy, k: cam.k }), 200);
+        },
       });
     }
     netUi.afterPaint();
@@ -8110,6 +8140,7 @@ export function createMapView(
           springBack();
         } else if (
           doubleTapOn &&
+          !(e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]') &&
           !panned &&
           !wasPinch &&
           panIsClick(moved) &&

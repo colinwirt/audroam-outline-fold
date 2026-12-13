@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import type { TagDiagnostic, TagPlugin } from './tagPlugins.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
-import { pinColours, pinWires } from './pinWires.js';
+import { pinColours, pinWires, wireStroke } from './pinWires.js';
 
 /**
  * `<p:…>` pinout tag. Grammar:
@@ -258,6 +258,8 @@ export const PIN_CELL_H = 16;
 export const PIN_GAP = 4;
 const PIN_CHAR_W = 6.4;
 const PIN_CELL_PAD = 8;
+/** Width of the wire-colour stripe on the left edge of a wired pin pill. */
+export const PIN_STRIPE_W = 5;
 const PIN_CELL_MIN_W = 20;
 const BODY_MIN_W = 64;
 const BODY_MIN_H = 24;
@@ -294,10 +296,11 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   const jumpsOf = (name: string) => opts.jumps?.[name] ?? [];
   const colourOf = (name: string) => opts.colours?.[name] ?? '';
   const labelOf = (name: string) => `${name}${jumpsOf(name).length ? ' →' : ''}${colourOf(name) ? ` ${colourOf(name)}` : ''}`;
+  const widthOf = (name: string) => pinCellWidth(labelOf(name)) + (colourOf(name) ? PIN_STRIPE_W : 0);
   const grid = opts.owner?.grid?.trim();
   if (grid) {
     const m = /^(\d{1,3})\s*[x×]\s*(\d{1,3})$/i.exec(grid);
-    if (m && Number(m[1]) > 0 && Number(m[2]) > 0) return layoutGrid(model, Number(m[1]), Number(m[2]), labelOf, jumpsOf, diagnostics, colourOf);
+    if (m && Number(m[1]) > 0 && Number(m[2]) > 0) return layoutGrid(model, Number(m[1]), Number(m[2]), widthOf, jumpsOf, diagnostics, colourOf);
     diagnostics.push(warn('bad-grid', `grid "${grid}" is not columns x rows, e.g. 2x8`));
   }
   let turns = 0;
@@ -317,8 +320,8 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   for (const list of Object.values(sides)) list.sort((a, b) => a.rank - b.rank || a.order - b.order);
 
   const rowW = (list: { pin: PinSpec }[]) =>
-    list.reduce((sum, p) => sum + pinCellWidth(labelOf(p.pin.name)), 0) + Math.max(0, list.length - 1) * PIN_GAP;
-  const colW = (list: { pin: PinSpec }[]) => list.reduce((max, p) => Math.max(max, pinCellWidth(labelOf(p.pin.name))), 0);
+    list.reduce((sum, p) => sum + widthOf(p.pin.name), 0) + Math.max(0, list.length - 1) * PIN_GAP;
+  const colW = (list: { pin: PinSpec }[]) => list.reduce((max, p) => Math.max(max, widthOf(p.pin.name)), 0);
   const colH = (list: unknown[]) => list.length * PIN_CELL_H + Math.max(0, list.length - 1) * PIN_GAP;
 
   const half = PIN_CELL_H / 2;
@@ -342,7 +345,7 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
     let x = body.x + (bodyW - rowW(sides[side])) / 2;
     const y = side === 'n' ? body.y - half : body.y + bodyH - half;
     for (const { pin } of sides[side]) {
-      const w = pinCellWidth(labelOf(pin.name));
+      const w = widthOf(pin.name);
       put(pin, side, x, y, w);
       x += w + PIN_GAP;
     }
@@ -350,7 +353,7 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   for (const side of ['w', 'e'] as const) {
     let y = body.y + (bodyH - colH(sides[side])) / 2;
     for (const { pin } of sides[side]) {
-      const w = pinCellWidth(labelOf(pin.name));
+      const w = widthOf(pin.name);
       const x = side === 'w' ? body.x - w / 2 : body.x + bodyW - w / 2;
       put(pin, side, x, y, w);
       y += PIN_CELL_H + PIN_GAP;
@@ -365,7 +368,7 @@ function layoutGrid(
   model: PinoutModel,
   cols: number,
   rows: number,
-  labelOf: (name: string) => string,
+  widthOf: (name: string) => number,
   jumpsOf: (name: string) => string[],
   diagnostics: TagDiagnostic[],
   colourOf: (name: string) => string,
@@ -374,7 +377,7 @@ function layoutGrid(
   const shown = model.pins.slice(0, cells);
   const hidden = model.pins.slice(cells).filter((p) => !p.blank).map((p) => p.name);
   if (hidden.length) diagnostics.push(warn('grid-full', `grid ${cols}x${rows} has no cell for ${hidden.length} pin${hidden.length === 1 ? '' : 's'}`));
-  const cellW = shown.reduce((max, p) => Math.max(max, p.blank ? 0 : pinCellWidth(labelOf(p.name))), PIN_CELL_MIN_W);
+  const cellW = shown.reduce((max, p) => Math.max(max, p.blank ? 0 : widthOf(p.name)), PIN_CELL_MIN_W);
   const w = PIN_GAP + cols * (cellW + PIN_GAP);
   const h = PIN_GAP + rows * (PIN_CELL_H + PIN_GAP);
   const pins: PlacedPin[] = [];
@@ -452,7 +455,11 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
     const tip = [anchor || p.name, p.role !== p.name ? p.role : '', ...p.jumps.map((j) => `→ ${j}`)].filter(Boolean).join('\n');
     const cls = `map-pin map-pin-${p.side}${p.jumps.length ? ' is-wired' : ''}${hot ? ' is-hot' : ''}`;
     const one = p.pin1 ? `<circle class="map-pin-one" cx="${p.x + 4}" cy="${p.y + 4}" r="1.8"/>` : '';
-    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${one}<text class="map-pin-label" x="${p.x + p.w / 2}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>`;
+    const stripe = p.colour
+      ? `<rect class="map-pin-stripe" x="${p.x}" y="${p.y}" width="${PIN_STRIPE_W}" height="${p.h}" rx="2" ry="2" style="fill:${wireStroke(p.colour)}"/>`
+      : '';
+    const labelX = p.colour ? p.x + PIN_STRIPE_W + (p.w - PIN_STRIPE_W) / 2 : p.x + p.w / 2;
+    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>`;
     const attrs = `data-pin="${escXml(p.name)}"${anchor ? ` data-pin-anchor="${escXml(anchor)}"` : ''}`;
     if (p.jumps.length) {
       parts.push(`<g class="${cls} map-jump-hit" ${attrs} data-jump="${escXml(p.jumps[0]!)}" cursor="pointer"><title>${escXml(tip)}</title>${cell}</g>`);

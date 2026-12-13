@@ -1,5 +1,5 @@
 import type { OutlineFoldDoc } from './types.js';
-import { pinAnchors } from './pinout.js';
+import { nodePinout, pinAnchors } from './pinout.js';
 import { wireStroke } from './pinWires.js';
 import {
   WIRE_PALETTE,
@@ -10,6 +10,7 @@ import {
   setNetColour,
   setNetPins,
   setNetRoute,
+  suggestNetColour,
   suggestNetName,
   type NetRecord,
 } from './netEdits.js';
@@ -21,6 +22,9 @@ export interface NetUiHost {
   onChange?: () => void;
   paint: () => void;
   pushUndo: (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => void;
+  undo: () => boolean;
+  /** Pans the Map so the selected net clears the net bar. */
+  reveal?: (net: string, coverTop: number) => void;
 }
 
 export interface NetUi {
@@ -37,6 +41,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   const { host } = h;
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
   let selected: string | null = null;
+  let deleted: { name: string; timer: number } | null = null;
   let pick: { net: string | null; start: string; pins: string[]; colour: string } | null = null;
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
@@ -85,7 +90,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
   del.type = 'button';
   del.setAttribute('aria-label', 'Delete net');
   del.title = 'Delete net';
-  bar.append(nameInput, swatches, route, chips, addPin, editData, del);
+  const deletedMsg = el('span', 'of-net-deleted-msg');
+  const undoDelete = el('button', 'of-net-btn of-net-undo', 'Undo');
+  undoDelete.type = 'button';
+  bar.append(nameInput, swatches, route, chips, addPin, editData, del, deletedMsg, undoDelete);
   host.append(bar);
 
   const banner = el('div', 'of-net-pick');
@@ -100,9 +108,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
 
   const pinMenu = el('div', 'of-pin-menu');
   pinMenu.hidden = true;
+  const pinMenuName = el('span', 'of-pin-menu-name');
   const newWire = el('button', '', 'New wire');
   newWire.type = 'button';
-  pinMenu.append(newWire);
+  pinMenu.append(pinMenuName, newWire);
   host.append(pinMenu);
   let menuPin: string | null = null;
 
@@ -170,6 +179,14 @@ export function attachNetUi(h: NetUiHost): NetUi {
 
   function renderBar(): void {
     const rec = netOf(selected);
+    if (!rec && deleted && !pick) {
+      bar.hidden = false;
+      bar.classList.add('is-deleted');
+      bar.classList.remove('is-read-only');
+      deletedMsg.textContent = `Deleted ${deleted.name}`;
+      return;
+    }
+    bar.classList.remove('is-deleted');
     if (!rec || pick) {
       bar.hidden = true;
       return;
@@ -225,12 +242,20 @@ export function attachNetUi(h: NetUiHost): NetUi {
     }
   }
 
+  function forgetDeleted(): void {
+    if (!deleted) return;
+    clearTimeout(deleted.timer);
+    deleted = null;
+  }
+
   function select(net: string | null): void {
+    forgetDeleted();
     selected = net && netOf(net) ? net : null;
     pinMenu.hidden = true;
     renderBar();
     renderPanel();
     styleSelection();
+    if (selected && h.reveal && !bar.hidden) h.reveal(selected, bar.getBoundingClientRect().top);
   }
 
   function renderBanner(): void {
@@ -240,6 +265,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
 
   function startPick(net: string | null, first: string | null): void {
     if (readOnlyHere()) return;
+    forgetDeleted();
     const rec = netOf(net);
     pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins: rec ? [...rec.pins] : first ? [first] : [], colour: rec?.colour ?? '' };
     bar.hidden = true;
@@ -255,8 +281,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
     renderBanner();
     if (save && p.pins.length) {
       const taken = new Set(nets().map((n) => n.name));
-      const name = p.net ?? suggestNetName(p.pins, taken);
-      const colour = p.colour || defaultColour(p.pins);
+      const name = p.net ?? suggestNetName(p.pins, taken, labelsOf);
+      const colour = p.colour || suggestNetColour(p.pins, labelsOf);
       const isNew = !p.net;
       commit((doc) => {
         let any = false;
@@ -274,12 +300,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
     select(selected);
   }
 
-  function defaultColour(pins: string[]): string {
-    const names = pins.map((p) => p.slice(p.indexOf('.') + 1).toLowerCase());
-    if (names.some((n) => /gnd|ground|vss/.test(n))) return 'black';
-    if (names.some((n) => /(^|_)5v|5v/.test(n))) return 'orange';
-    if (names.some((n) => /3v3|3\.3v/.test(n))) return 'red';
-    return 'blue';
+  function labelsOf(anchor: string): string[] {
+    const target = pinAnchors(h.getDoc()).get(anchor);
+    if (!target) return [anchor.slice(anchor.indexOf('.') + 1)];
+    const spec = nodePinout(target.owner)?.model.pins.find((x) => x.name === target.pin);
+    return spec && spec.role !== spec.name ? [spec.role, spec.name] : [target.pin];
   }
 
   function togglePickPin(anchor: string): void {
@@ -352,7 +377,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return label === 'Whole note' || label === 'View parent';
   }
 
-  bar.addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const surface of [bar, banner, pinMenu, panel]) surface.addEventListener('pointerdown', (e) => e.stopPropagation());
   bar.addEventListener('click', (e) => {
     const t = e.target as Element;
     const sw = t.closest<HTMLElement>('.of-net-swatch');
@@ -379,8 +404,18 @@ export function attachNetUi(h: NetUiHost): NetUi {
     if (t.closest('.of-net-icon') === del && selected) {
       const name = selected;
       selected = null;
-      commit((doc) => deleteNet(doc, name));
+      const did = commit((doc) => deleteNet(doc, name));
       select(null);
+      if (did) {
+        deleted = { name, timer: window.setTimeout(() => { deleted = null; renderBar(); }, 12000) };
+        renderBar();
+      }
+    }
+    if (t.closest('.of-net-undo') && deleted) {
+      const name = deleted.name;
+      forgetDeleted();
+      if (h.undo()) select(name);
+      else renderBar();
     }
     if (t.closest('.of-net-btn') === addPin && selected) startPick(selected, null);
   });
@@ -477,10 +512,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
         }
         select(null);
         menuPin = anchor;
-        const pr = pin.getBoundingClientRect();
-        const hr = host.getBoundingClientRect();
-        pinMenu.style.left = `${pr.left - hr.left}px`;
-        pinMenu.style.top = `${pr.bottom - hr.top + 4}px`;
+        pinMenuName.textContent = anchor;
         pinMenu.hidden = readOnlyHere();
         return;
       }
@@ -508,6 +540,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
   return {
     afterPaint() {
       ensureToggle();
+      if (deleted && netOf(deleted.name)) {
+        const back = deleted.name;
+        forgetDeleted();
+        selected = back;
+      }
       if (selected && !netOf(selected)) selected = null;
       renderBar();
       renderPanel();

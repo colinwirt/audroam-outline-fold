@@ -36,6 +36,7 @@ window.__mount = (text, opts = {}) => {
     onChange: () => map.paint(),
   });
   map.ensurePositions();
+  map.bindGestures();
   map.paint();
   const controls = document.getElementById('map-controls');
   controls.textContent = '';
@@ -76,9 +77,9 @@ export interface MapPage {
 }
 
 /** The real Map, its controls and the text editor on one outline doc, in headless Chromium. */
-export async function openMap(text: string, o: { text?: boolean; width?: number; height?: number; light?: boolean } = {}): Promise<MapPage> {
+export async function openMap(text: string, o: { text?: boolean; width?: number; height?: number; light?: boolean; touch?: boolean } = {}): Promise<MapPage> {
   const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH || undefined, args: ['--no-sandbox'] });
-  const page = await browser.newPage({ viewport: { width: o.width ?? 1400, height: o.height ?? 900 } });
+  const page = await browser.newPage({ hasTouch: o.touch ?? false, viewport: { width: o.width ?? 1400, height: o.height ?? 900 } });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -90,10 +91,12 @@ export async function openMap(text: string, o: { text?: boolean; width?: number;
     #wrap{display:flex;height:100vh}
     #map{position:relative;flex:1;min-width:0;height:100%}
     #text{width:${o.text ? 420 : 0}px;overflow:auto;background:#12161b;color:#e7ecf1}
-    #map-controls{position:absolute;top:8px;right:8px;z-index:5}
+    #map-controls{position:absolute;top:8px;right:8px;z-index:5;pointer-events:none}
+    #map-controls .of-map-controls{pointer-events:auto}
   </style></head><body class="${o.light ? 'of-theme-light' : ''}"><div id="wrap"><div id="map"></div><div id="text"></div></div><div id="map-controls"></div></body></html>`);
   await page.addScriptTag({ content: await mapBundle() });
   await page.evaluate(([t, opts]) => (window as any).__mount(t, opts), [text, { text: !!o.text }] as const);
   await page.waitForSelector('svg.map-svg');
+  if (o.light) await page.evaluate(() => { document.getElementById('map')!.classList.add('of-theme-light'); (window as any).__map.paint(); });
   return { browser, page, errors, close: () => browser.close() };
 }

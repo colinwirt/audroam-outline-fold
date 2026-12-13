@@ -14,6 +14,16 @@ Map
 - Each wire edit is one undo step (Ctrl+Z).
 - In View from here, where the Map shows a branch without the note's trailing blocks, the net bar is read-only and pins offer no New wire.
 - Wire edits write only `net.*` lines in the data block.
+- The Wires toggle in the Map toolbar takes a click in viewers whose map controls are click-through.
+- Pins on a net show a stripe in the net colour beside a neutral label; pins on no net stay plain.
+- Deleting a net leaves the bar in place with "Deleted <name>" and Undo for 12 seconds. Ctrl+Z restores it too.
+- Wire hit areas are 14 units wide, 20 on touch screens, and stay behind the pins.
+- The pick banner and the pin menu sit at the bottom centre of the Map, clear of the toolbar and of the pins. The pin menu names the tapped pin.
+- Clicking a button on the net bar, pick banner, pin menu or Wires list works every time.
+- Quick touch taps on neighbouring pins while picking no longer zoom the Map.
+- Selecting a net pans the Map so the net's wires and pins sit above the net bar, and Fit leaves room for the bar. The Map itself does not resize.
+- A new net takes its name and colour from the first pin with a known role, read from the role before `=` in the `<p:>` spec or from the pin name: 5v orange, 3v3 red, 12v orange, gnd black, tx green, rx yellow, rst and en (or ch_pd) blue. A name already in use gets a number (gnd2). Other nets stay n1, n2… in blue.
+- Light theme: pin pills use the light node colour, and missing-pin warnings use a darker red.
 
 ## 0.7.19 — 2026-12-13
 

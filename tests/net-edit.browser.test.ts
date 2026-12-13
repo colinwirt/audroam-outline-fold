@@ -127,13 +127,13 @@ describe('net bar (real Map, invented note)', () => {
     expect(await barName(page)).toBe('earth');
   }, 60_000);
 
-  it('delete removes the net lines and closes the bar', async () => {
+  it('delete removes the net lines and leaves the bar with its Undo', async () => {
     const page = await open();
     await tapWire(page, 'a');
     await page.locator('.of-net-icon').click();
     await page.waitForTimeout(150);
     expect(await data(page)).not.toContain('net.a/');
-    expect(await barOpen(page)).toBe(false);
+    expect(await page.locator('.of-net-deleted-msg').innerText()).toBe('Deleted a');
     expect(await page.locator('.map-pin-wire[data-net="a"]').count()).toBe(0);
   }, 60_000);
 

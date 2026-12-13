@@ -127,17 +127,62 @@ export function addNet(doc: OutlineFoldDoc, name: string, pins: readonly string[
   });
 }
 
-/** A name for a new net: a supply name when a pin is named for one, else n1, n2, … */
-export function suggestNetName(pins: readonly string[], taken: ReadonlySet<string>): string {
-  const hints: [RegExp, string][] = [
-    [/(^|[._])(5v|v_?5)($|[._])/i, '5v'],
-    [/(^|[._])(3v3|3\.3v|v_?3v3)($|[._])/i, '3v3'],
-    [/(^|[._])(gnd|ground|vss)($|[._])/i, 'gnd'],
-    [/(^|[._])(12v)($|[._])/i, '12v'],
-  ];
+export interface NetHint {
+  name: string;
+  colour: string;
+}
+
+const ROLE_HINTS: [RegExp, NetHint][] = [
+  [/(^|[^a-z0-9])(5v|v_?5|\+?5v)($|[^a-z0-9])/i, { name: '5v', colour: 'orange' }],
+  [/(^|[^a-z0-9])(3v3|3\.3v|v_?3v3|3v3?)($|[^a-z0-9])/i, { name: '3v3', colour: 'red' }],
+  [/(^|[^a-z0-9])(12v)($|[^a-z0-9])/i, { name: '12v', colour: 'orange' }],
+  [/(^|[^a-z0-9])(gnd\d*|ground|vss|gnd_[hl])($|[^a-z0-9])/i, { name: 'gnd', colour: 'black' }],
+  [/(^|[^a-z0-9])(tx\d*|txd)($|[^a-z0-9])/i, { name: 'tx', colour: 'green' }],
+  [/(^|[^a-z0-9])(rx\d*|rxd)($|[^a-z0-9])/i, { name: 'rx', colour: 'yellow' }],
+  [/(^|[^a-z0-9])(rst|reset)($|[^a-z0-9])/i, { name: 'rst', colour: 'blue' }],
+  [/(^|[^a-z0-9])(en|ch_?pd|enable)($|[^a-z0-9])/i, { name: 'en', colour: 'blue' }],
+];
+
+/**
+ * The net name and colour a pin suggests. Each label is tried in turn: the role written
+ * before `=` in the `<p:>` spec (5V=v1..4), then the pin name itself.
+ */
+export function netHint(...labels: string[]): NetHint | null {
+  for (const label of labels) {
+    for (const [re, hint] of ROLE_HINTS) if (re.test(label)) return hint;
+  }
+  return null;
+}
+
+function freeName(base: string, taken: ReadonlySet<string>): string {
+  if (!taken.has(base)) return base;
+  for (let i = 2; ; i++) if (!taken.has(`${base}${i}`)) return `${base}${i}`;
+}
+
+/**
+ * A name for a new net: the hint of its first pin that has one, with a numeric suffix
+ * when that name is taken, else n1, n2, … `labelsOf` gives a pin anchor's role and name.
+ */
+export function suggestNetName(
+  pins: readonly string[],
+  taken: ReadonlySet<string>,
+  labelsOf: (anchor: string) => string[] = (a) => [a.slice(a.indexOf('.') + 1)],
+): string {
   for (const p of pins) {
-    const pin = p.slice(p.indexOf('.') + 1);
-    for (const [re, name] of hints) if (re.test(pin) && !taken.has(name)) return name;
+    const hint = netHint(...labelsOf(p));
+    if (hint) return freeName(hint.name, taken);
   }
   for (let i = 1; ; i++) if (!taken.has(`n${i}`)) return `n${i}`;
+}
+
+/** The colour for a new net: the hint of its first pin that has one, else blue. */
+export function suggestNetColour(
+  pins: readonly string[],
+  labelsOf: (anchor: string) => string[] = (a) => [a.slice(a.indexOf('.') + 1)],
+): string {
+  for (const p of pins) {
+    const hint = netHint(...labelsOf(p));
+    if (hint) return hint.colour;
+  }
+  return 'blue';
 }
