@@ -257,7 +257,7 @@ async function boot() {
 
   layout = await resolveLayout(loaded.raw, mdUrl, layoutUrl || undefined);
 
-  // Resume (localStorage) → overlays sidecar; else cold-start fold seed.
+  // Resume (localStorage) overlays the sidecar; the fold is always seeded cold.
   const resumeKey = mapResumeStorageKey({
     kind: 'pages',
     origin: window.location.origin,
@@ -274,20 +274,7 @@ async function boot() {
       resume = softResetResume(resume, { keepCamera: true });
     }
   }
-  if (resume?.fold?.ids) {
-    doc = {
-      ...doc,
-      fold: {
-        mode: resume.fold.mode || doc.fold.mode,
-        ids: [...resume.fold.ids],
-      },
-      frontmatter: doc.frontmatter
-        ? { ...doc.frontmatter, foldIds: [...resume.fold.ids] }
-        : doc.frontmatter,
-    };
-  } else {
-    doc = seedColdStartFold(doc);
-  }
+  doc = seedColdStartFold(doc);
   layout = overlayResumeOnLayout(layout, resume);
   if (resume?.focusId && findNode(doc.nodes, resume.focusId)) {
     focusId = resume.focusId;
@@ -395,7 +382,6 @@ async function boot() {
     }
     scheduleResume({
       version: 1,
-      fold: { mode: doc.fold.mode, ids: [...doc.fold.ids] },
       camera: map
         ? { x: map.cam.x, y: map.cam.y, k: map.cam.k }
         : undefined,
