@@ -421,6 +421,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
 
   const placed: Rect[] = [];
   const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
+  const hits: string[] = [];
   const labels: string[] = [];
   routed.forEach(({ wire, points }) => {
     const d = roundedPath(points);
@@ -428,6 +429,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     const halo = wire.colour === 'white' ? 'map-pin-wire-halo is-dark' : wire.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
     parts.push('<path class="' + halo + '" d="' + d + '"/>');
     parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '" style="stroke:' + wireStroke(wire.colour) + '"/>');
+    if (wire.net) hits.push('<path class="map-pin-wire-hit" data-net="' + escXml(wire.net) + '" d="' + d + '"/>');
     const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
     if (!text) return;
     const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
@@ -440,6 +442,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     );
   });
   parts.push(...labels);
+  if (hits.length) parts.push('<g class="map-pin-wire-hits">' + hits.join('') + '</g>');
   parts.push('</g>');
   return parts.join('');
 }

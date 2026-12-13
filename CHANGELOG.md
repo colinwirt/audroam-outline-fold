@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.7.20 — 2026-12-13
+
+Pin labels on the Map pick black or white text from the pill behind them, and wires can be edited on the Map.
+
+Map
+
+- Pin label text is black or white, whichever contrasts better with the pill fill, in both themes. Every wire colour and pins on no net reach at least 4.5:1.
+- Tapping a wire or a pin on a net selects that net: its wire and pins are highlighted and the rest dims. A fixed net bar at the bottom of the Map (a bottom sheet on narrow screens) shows the net name, named colour swatches, route Auto/Top/Bottom, and a chip per pin with × to remove it. Pins listed in data but missing from the outline show as a red "missing" chip. The name can be renamed in place, and the delete icon removes the net.
+- Pin menu "New wire" and the bar's "+ Pin" start pick mode. Tapping pins adds or removes them, and the banner "Picking · N" has Done and Cancel. Done writes the net's pins line; a new net gets a name from its pins (5v, 3v3, gnd, 12v, else n1, n2…) and a default colour. A pin already on another net shows "in <net>" and moves to this net when tapped. A note with no data block gets a `--- data ---` block.
+- The "Wires" toggle in the Map toolbar lists every net with its swatch, pin count, route and a warning for missing pins. Tapping a row selects that net. Putting the caret on a `net.<name>/` line in the data block selects that net on the Map.
+- "Edit data" on the bar opens the Text pane and the Data pill, scrolls to the net's lines and highlights them briefly. A note whose only trailing block is a plain data block shows it as text, and Edit data highlights the lines there.
+- Each wire edit is one undo step (Ctrl+Z).
+- In View from here, where the Map shows a branch without the note's trailing blocks, the net bar is read-only and pins offer no New wire.
+- Wire edits write only `net.*` lines in the data block.
+
 ## 0.7.19 — 2026-12-13
 
 Trailing blocks in the text editor each get their own pill, and plain blocks such as data and layout can be edited in place.

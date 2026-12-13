@@ -194,6 +194,8 @@ import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
 import { pinWires, pinWiresSvg, type WirePort } from './pinWires.js';
+import { applyPinLabelContrast } from './pinContrast.js';
+import { attachNetUi, type NetUi } from './netUi.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -4329,7 +4331,13 @@ export function createMapView(
     font?: 'code' | 'text' | 'none' | 'auto';
   };
   type StyleStepRec = { key: string; before: StyleSnap; after: StyleSnap };
-  type MapEditRec = { type: 'width'; rec: WidthStepRec } | { type: 'style'; rec: StyleStepRec };
+  type DataStepRec = { before: OutlineFoldDoc['trailer']; after: OutlineFoldDoc['trailer'] };
+  type MapEditRec = { type: 'width'; rec: WidthStepRec } | { type: 'style'; rec: StyleStepRec } | { type: 'data'; rec: DataStepRec };
+  let netUi: NetUi | null = null;
+  const pushDataStep = (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => {
+    editUndoStack.push({ type: 'data', rec: { before, after } });
+    editRedoStack.length = 0;
+  };
   const editUndoStack: MapEditRec[] = [];
   const editRedoStack: MapEditRec[] = [];
   /** While applying an undo/redo snap, setters must not push another step. */
@@ -4705,6 +4713,7 @@ export function createMapView(
     const edit = editUndoStack.pop();
     if (!edit) return false;
     if (edit.type === 'width') runWidthUndo(edit.rec);
+    else if (edit.type === 'data') netUi?.restore(edit.rec.before);
     else runStyleUndo(edit.rec);
     editRedoStack.push(edit);
     return true;
@@ -4714,6 +4723,7 @@ export function createMapView(
     const edit = editRedoStack.pop();
     if (!edit) return false;
     if (edit.type === 'width') runWidthRedo(edit.rec);
+    else if (edit.type === 'data') netUi?.restore(edit.rec.after);
     else runStyleRedo(edit.rec);
     editUndoStack.push(edit);
     return true;
@@ -6384,7 +6394,7 @@ export function createMapView(
     // in the map) survive the SVG rewrite (0.2.30).
     const overlays = Array.from(host.children).filter((el) =>
       el.matches?.(
-        '.map-width-pop, .of-map-controls, .map-level-menu, .map-level-ring, .map-live, .map-link-pop, .map-toast, .map-node-menu, .map-node-menu-backdrop, .of-colour-palette, .map-node-ring, .map-copied',
+        '.map-width-pop, .of-map-controls, .map-level-menu, .map-level-ring, .map-live, .map-link-pop, .map-toast, .map-node-menu, .map-node-menu-backdrop, .of-colour-palette, .map-node-ring, .map-copied' + ', .of-net-bar, .of-net-pick, .of-wires-panel, .of-pin-menu, .of-wires-toggle',
       ),
     );
     // A focused menu item is detached by the rewrite below; put focus back after.
@@ -6451,6 +6461,21 @@ export function createMapView(
     const viewport = host.querySelector('#mapViewport');
     const wires = viewport ? wireLayerSvg(host.querySelector('svg.map-svg')!, doc) : '';
     if (viewport && wires) viewport.insertAdjacentHTML('beforeend', wires);
+    const wireHits = viewport?.querySelector('.map-pin-wire-hits');
+    const firstNode = viewport?.querySelector('.map-node, .map-edge');
+    if (wireHits && firstNode) firstNode.parentElement!.insertBefore(wireHits, firstNode);
+    applyPinLabelContrast(host);
+    if (!netUi) {
+      netUi = attachNetUi({
+        host,
+        getDoc,
+        setDoc,
+        onChange,
+        paint: () => paint(),
+        pushUndo: pushDataStep,
+      });
+    }
+    netUi.afterPaint();
     for (const el of overlays) host.appendChild(el);
     if (nodeMenu) nodeEl(nodeMenu.key)?.setAttribute('data-node-menu-open', 'true');
     if (nodeMenu && nodeMenuFocus >= 0) {
