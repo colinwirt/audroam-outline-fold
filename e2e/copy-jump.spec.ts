@@ -185,8 +185,11 @@ test.describe('node menu: Copy jump / Copy link (desktop)', () => {
     await open(page, `${MAP}&readonly=1`);
     const setsBefore = await sets(page);
     const before = await text(page);
-    // A line without an id: nothing applies (no id to fold or copy), so no package menu.
+    // A line without an id has nothing to copy and read-only offers no edits: a line
+    // with children keeps Levels…, a leaf gets no menu.
     await rightClickPill(page, '__sid-5');
+    expect(await menuItems(page)).toEqual(['Levels…']);
+    await page.keyboard.press('Escape');
     await expect(page.locator(MENU)).toHaveCount(0);
     await rightClickPill(page, '__sid-7');
     await expect(page.locator(MENU)).toHaveCount(0);

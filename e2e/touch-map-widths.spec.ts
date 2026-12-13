@@ -31,9 +31,10 @@ function keyOf(page: Page, text: string): Promise<string> {
 }
 
 const sel = (key: string) => `#mapHost .map-node[data-id="${key}"]`;
+/** A session key (__sid-N) becomes the written id once a width is saved; the layout is keyed by that id. */
 const stored = (page: Page, key: string) =>
   page.evaluate((k) => {
-    const e = (window as any).__layout().nodes?.[k];
+    const e = (window as any).__layout().nodes?.[String((window as any).__map.hostId(k))];
     return { w: e?.w ?? null, wAuto: e?.wAuto ?? null };
   }, key);
 
@@ -77,33 +78,37 @@ test.describe('hold-to-fit P1 on touch: the Fit row on a grip tap', () => {
         return { choice: (b as HTMLElement).dataset.choice, w: r.width, h: r.height };
       }),
     );
-    expect(items.map((i) => i.choice)).toEqual(['fit-text', 'line', 'siblings', 'level', 'wide', 'auto', 'auto-width-32ch', 'auto-width-48ch', 'auto-width-64ch', 'auto-width-fit-view']);
+    expect(items.map((i) => i.choice)).toEqual(['fit-text', 'line', 'wide', 'auto', 'siblings', 'level', 'auto-width-32ch', 'auto-width-48ch', 'auto-width-64ch', 'auto-width-fit-view']);
     for (const i of items) {
       expect(i.h).toBeGreaterThanOrEqual(52);
       expect(i.w).toBeGreaterThanOrEqual(46);
     }
   });
 
-  test('1 line siblings applies on the first tap; the toast Undo restores by touch', async ({ page }) => {
+  test('Copy to siblings applies on the first tap; the toast Undo restores by touch', async ({ page }) => {
     const c = await open(page);
     const k = await keyOf(page, GLOVES);
     const compost = await keyOf(page, COMPOST);
-    const before = await page.evaluate(() => (window as any).__serialize());
     await focusPill(c, k);
     await openPop(c, k);
-    await tapIn(c, '.map-width-pop button[data-choice="siblings"]');
-    await expect(page.locator('.map-width-pop')).toHaveCount(0);
+    await tapIn(c, '.map-width-pop button[data-choice="line"]');
+    // A pick keeps the popover open, so Copy to is the next tap on the same menu.
+    await expect(page.locator('.map-width-pop')).toHaveCount(1);
     await page.waitForTimeout(650);
+    const afterLine = await page.evaluate(() => (window as any).__serialize());
     expect((await stored(page, k)).wAuto).toBe('single-line');
+    await tapIn(c, '.map-width-pop button[data-choice="siblings"]');
+    await expect(page.locator('.map-width-pop')).toHaveCount(1);
+    await page.waitForTimeout(650);
     expect((await stored(page, compost)).wAuto).toBe('single-line');
     // The tap did not land on whatever was drawn under the finger next.
-    expect(await page.evaluate(() => (window as any).__focus())).toBe(k);
-    await expect(page.locator('#mapHost .map-toast .map-toast-text')).toHaveText('4 widths changed');
+    expect(await page.evaluate((key) => String((window as any).__map.hostId((window as any).__focus())) === String((window as any).__map.hostId(key)), k)).toBe(true);
+    await expect(page.locator('#mapHost .map-toast .map-toast-text')).toHaveText('3 widths changed');
     await tapIn(c, '#mapHost .map-toast .map-toast-undo');
     await expect(page.locator('#mapHost .map-toast')).toHaveCount(0);
     await page.waitForTimeout(650);
     expect(await stored(page, compost)).toEqual({ w: 180, wAuto: null });
-    expect(await page.evaluate(() => (window as any).__serialize())).toBe(before);
+    expect(await page.evaluate(() => (window as any).__serialize())).toBe(afterLine);
   });
 });
 
@@ -138,7 +143,9 @@ test.describe('0.2.44: width corner gestures on touch', () => {
     await c.t.end();
     await page.waitForTimeout(250);
     await expect(page.locator('.map-width-pop')).toHaveCount(0);
-    const after = await box(page, `${sel(k)} .map-pill`);
+    // The resize wrote an id, so the pill key is now that id.
+    const key = await page.evaluate((id) => String((window as any).__map.hostId(id)), k);
+    const after = await box(page, `${sel(key)} .map-pill`);
     expect(after.w).toBeLessThan(pill.w - 10);
   });
 });

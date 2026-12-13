@@ -3457,7 +3457,7 @@ export function createMapView(
       entries.push({ key: 'colour-fill', label: 'Fill', group: 'Edit', checked: fillShownOn(key) });
       if (nodeCloudsOn && nodeByKey(key)?.cloud) entries.push(...swatchEntries('cloud-color', 'Cloud colour', nodeByKey(key)?.cloud));
     }
-    if (nodeByKey(key)) {
+    if (nodeByKey(key) && widthsPersist()) {
       entries.push({ key: 'font-code', label: 'Code', group: 'Edit', checked: nodeByKey(key)?.font === 'code' });
     }
     if (nodeCanFoldLevel(key)) entries.push({ key: 'levels', label: 'Levels…', group: 'View', popup: true });
@@ -3681,6 +3681,7 @@ export function createMapView(
   }
 
   function setNodeFont(key: string, font: 'code' | 'auto' | undefined): void {
+    if (!widthsPersist()) return;
     const next = font === 'code' || font === 'auto' ? font : undefined;
     const zoneSettled = (z: OutlineNode) =>
       z.font === next && !z.inlineFont && !z.layout?.font;
@@ -4927,6 +4928,7 @@ export function createMapView(
       (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (ev.type === 'pointerup') armClickSwallow?.((ev as PointerEvent).clientX, (ev as PointerEvent).clientY);
         // Undo the step this toast is for, if it is still the latest.
         const top = editUndoStack[editUndoStack.length - 1];
         if (top?.type === 'width' && top.rec === rec) undoMapEdit();
@@ -4939,6 +4941,7 @@ export function createMapView(
       (ev) => {
         ev.preventDefault();
         ev.stopPropagation();
+        if (ev.type === 'pointerup') armClickSwallow?.((ev as PointerEvent).clientX, (ev as PointerEvent).clientY);
         dismissWidthToast();
       },
       { signal: ac.signal },

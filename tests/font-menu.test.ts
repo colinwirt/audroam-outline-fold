@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import { parse, createMapView } from '../src/index.js';
 import { serialize } from '../src/serialize.js';
 
-async function paint(text: string) {
+async function paint(text: string, canPersistWidths = true) {
   const doc = parse(text);
   const host = document.createElement('div');
   Object.defineProperty(host, 'clientWidth', { value: 1000 });
@@ -18,7 +18,7 @@ async function paint(text: string) {
     getLayout: () => layout,
     getFocusId: () => focus,
     setFocusId: (id: string) => { focus = id; },
-    canPersistWidths: true,
+    canPersistWidths,
   });
   mv.paint();
   await new Promise((r) => setTimeout(r, 20));
@@ -32,6 +32,17 @@ describe('Style menu Code writes font: code into the layout block', () => {
     const child = mv.nodeMenuEntries('b') as Array<{ key: string; checked?: boolean }>;
     expect(parent.find((e) => e.key === 'font-code')).toMatchObject({ label: 'Code', checked: true });
     expect(child.find((e) => e.key === 'font-code')?.checked).toBe(false);
+    mv.destroy?.();
+  });
+
+  it('read-only: Code is not offered and setNodeFont writes nothing', async () => {
+    const { mv, doc } = await paint('- Parent <id:a>\n  - Child\n', false);
+    const key = mv.viewKey(doc().nodes[0]!.children![0]!) as string;
+    expect((mv.nodeMenuEntries('a') as Array<{ key: string }>).some((e) => e.key === 'font-code')).toBe(false);
+    expect(mv.nodeMenuEntries(key)).toEqual([]);
+    const before = serialize(doc());
+    mv.setNodeFont(key, 'code');
+    expect(serialize(doc())).toBe(before);
     mv.destroy?.();
   });
 

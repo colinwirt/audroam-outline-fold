@@ -424,7 +424,10 @@ test.describe('only the gesture’s own click is swallowed', () => {
 async function tapToFocus(c: Ctx, id: string): Promise<void> {
   const pill = await box(c.page, `.map-node[data-id="${id}"] .map-pill`);
   await c.t.tap(pill.x + Math.min(24, pill.w / 3), pill.y + pill.h / 2);
-  await expect.poll(() => c.page.evaluate(() => (window as any).__focus())).toBe(id);
+  // Focus is the session key (__sid-N); hostId maps it back to the written id.
+  await expect
+    .poll(() => c.page.evaluate(() => String((window as any).__map.hostId((window as any).__focus()))))
+    .toBe(id);
   await c.page.waitForTimeout(650);
 }
 
@@ -453,8 +456,8 @@ async function expectPopInside(c: Ctx, touch: { x: number; y: number }): Promise
       return { w: r.width, h: r.height };
     }),
   );
-  // Hold-to-fit P1: the Fit row (Fit text · 1 line · 1 line siblings · 1 line: all at this level) over
-  // Wide · Auto, then the Auto width row (0.2.43); coarse items ≥ 46×52 (F12).
+  // Hold-to-fit P1: the Fit row (Fit text · 1 line), Wide · Auto, Copy to (siblings · all at this
+  // level), then the Auto width row (0.2.43); coarse items ≥ 46×52 (F12).
   expect(sizes).toHaveLength(10);
   for (const s of sizes) {
     expect(s.h).toBeGreaterThanOrEqual(52);
@@ -485,6 +488,10 @@ async function choose(c: Ctx, label: 'wide' | 'auto'): Promise<void> {
   }, label);
   expect(b, `popover item ${label}`).not.toBeNull();
   await c.t.tap(b!.x, b!.y);
+  // A pick applies in place and the popover stays open; Escape closes it.
+  await expect(c.page.locator('.map-width-pop')).toHaveCount(1);
+  await c.page.waitForTimeout(300);
+  await c.page.keyboard.press('Escape');
   await expect(c.page.locator('.map-width-pop')).toHaveCount(0);
 }
 
