@@ -225,8 +225,9 @@ describe('wire routing', () => {
 
   it('gives wires that leave over the same side their own lanes', () => {
     const svg = pinWiresSvg([wire('one', 'red', 'a.up', 'b.in'), wire('two', 'blue', 'a.up2', 'c.in2')], ports, obstacles);
-    const tops = pathsOf(svg).map((p) => Math.min(...nums(p.d).filter((_, i) => i % 2 === 1)));
-    expect(new Set(tops).size).toBe(2);
+    const ys = new Set(nums(svg).filter((_, i) => i % 2 === 1));
+    expect(ys.has(A.y - 8)).toBe(true);
+    expect(ys.has(A.y - 8 - 16)).toBe(true);
   });
 
   it('labels same-coloured nets with their net names so they can be told apart', () => {

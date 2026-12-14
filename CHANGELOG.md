@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.27 — 2026-12-15
+
+Parallel wire lanes are 16px apart. A second wire that would share a cell gap leaves the grid beside that board instead of stacking on the first.
+
 ## 0.7.26 — 2026-12-15
 
 Each pin chip on the net bar has a leave-side menu: Auto, Left, Right, Up, Down. It writes `net.<name>/exit`. Auto removes that pin from the line.

@@ -178,6 +178,34 @@ describe('wires that share a column gap or the lanes over a board', () => {
     expect(crossingsBetween(points(svg, 'east'), points(svg, 'west'))).toBeLessThanOrEqual(1);
   });
 
+  it('two wires that would share a cell gap run at least a lane apart, outside that gap', () => {
+    const G: Rect = { x: 10, y: 30, w: 92, h: 64 };
+    const cell = (row: number): Rect => ({ x: 14, y: 34 + row * 20, w: 40, h: 16 });
+    const board: Rect = { x: 0, y: 0, w: 120, h: 120 };
+    const other: Rect = { x: 320, y: 0, w: 80, h: 80 };
+    const gp = (anchor: string, row: number): WirePort => gridPort(anchor, board, G, cell(row));
+    const ps = new Map<string, WirePort>([
+      ['g.a', gp('g.a', 0)],
+      ['g.b', gp('g.b', 1)],
+      ['o.a', edge('o.a', 320, 40, 'w', other)],
+      ['o.b', edge('o.b', 320, 70, 'w', other)],
+    ]);
+    const svg = pinWiresSvg([net('one', 'green', ['g.a', 'o.a'], 'bottom'), net('two', 'yellow', ['g.b', 'o.b'], 'bottom')], ps, [board, other]);
+    const verticals = (name: string) => {
+      const p = points(svg, name);
+      const xs = new Set<number>();
+      for (let i = 1; i < p.length; i++) if (Math.abs(p[i]!.x - p[i - 1]!.x) < 0.01 && Math.abs(p[i]!.y - p[i - 1]!.y) > 20) xs.add(p[i]!.x);
+      return [...xs];
+    };
+    const a = verticals('one');
+    const b = verticals('two');
+    expect(a.length).toBeGreaterThan(0);
+    expect(b.length).toBeGreaterThan(0);
+    const gap = Math.min(...a.flatMap((x) => b.map((y) => Math.abs(x - y))));
+    expect(gap).toBeGreaterThanOrEqual(16);
+    expect(Math.min(...a, ...b)).toBeGreaterThan(G.x + G.w);
+  });
+
   it('a span inside another takes the inner lane and does not share it', () => {
     const A: Rect = { x: 0, y: 80, w: 80, h: 60 };
     const B: Rect = { x: 200, y: 80, w: 80, h: 60 };

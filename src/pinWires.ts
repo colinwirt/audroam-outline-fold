@@ -321,7 +321,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Facing = 'r' | 'l';
 
 const STUB = 8;
-const LANE = 8;
+const LANE = 16;
 const LEFT_CHANNEL = 75;
 const CORNER = 5;
 const LABEL_H = 13;
@@ -455,7 +455,11 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
       const above = kind === 'up';
       const gy = above ? p.cell.y - ROW_GAP : p.cell.y + p.cell.h + ROW_GAP;
       const y = above ? top : bottom;
-      return [{ x: cx, y: above ? p.cell.y : p.cell.y + p.cell.h }, { x: cx, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
+      const startY = above ? p.cell.y : p.cell.y + p.cell.h;
+      const outside = vx < p.grid.x - 0.5 || vx > p.grid.x + p.grid.w + 0.5;
+      if (!outside) return [{ x: cx, y: startY }, { x: cx, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
+      const sideX = vx > p.grid.x ? p.grid.x + p.grid.w + ROW_GAP : p.grid.x - ROW_GAP;
+      return [{ x: cx, y: startY }, { x: cx, y: gy }, { x: sideX, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
     }
     if (kind === null && onOuterColumn(p, facing)) {
       const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
@@ -616,8 +620,8 @@ function samePill(a: Rect, b: Rect): boolean {
  * The x of the vertical run for each wire end that crosses the rows of a grid to reach
  * the top or bottom of its pill, keyed by segment index and end. The run sits in the
  * column gap on the side the wire leaves by, so it passes between cells, not over
- * their labels. Runs that share a gap each take their own place across it, the ones
- * going up first from the top row down, then the ones going down from the bottom row up.
+ * their labels. One run stays in that gap. Further runs leave the grid on the side
+ * the wire is going, one lane apart.
  */
 function runsThroughGaps(ends: readonly { i: number; side: 'a' | 'b'; port: WirePort; facing: Facing; route: BypassSide | undefined; leave?: Facing | undefined }[]): Map<string, number> {
   const gaps = new Map<string, { facing: Facing; edge: number; kind: 'up' | 'down'; port: WirePort; keys: string[] }[]>();
@@ -636,9 +640,12 @@ function runsThroughGaps(ends: readonly { i: number; side: 'a' | 'b'; port: Wire
   for (const list of gaps.values()) {
     const ups = list.filter((m) => m.kind === 'up').sort((p, q) => p.port.cell.y - q.port.cell.y);
     const downs = list.filter((m) => m.kind === 'down').sort((p, q) => q.port.cell.y - p.port.cell.y);
-    [...ups, ...downs].forEach((m, k, all) => {
-      const step = ((k + 1) * PIN_GAP) / (all.length + 1);
-      const x = m.facing === 'r' ? m.edge + step : m.edge - step;
+    const ordered = [...ups, ...downs];
+    ordered.forEach((m, k) => {
+      const sign = m.facing === 'r' ? 1 : -1;
+      const x = ordered.length === 1
+        ? m.edge + sign * (PIN_GAP / 2)
+        : (m.facing === 'r' ? m.port.grid.x + m.port.grid.w : m.port.grid.x) + sign * (STUB + k * LANE);
       for (const key of m.keys) out.set(key, x);
     });
   }
@@ -882,9 +889,7 @@ function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[], li
       for (const t of pass ? along(run) : [0.5, 0.35, 0.65, 0.22, 0.78]) {
         const x0 = run.a.x + (run.b.x - run.a.x) * t;
         const y0 = run.a.y + (run.b.y - run.a.y) * t;
-        const shifts = run.horizontal
-          ? [0, -LABEL_H, LABEL_H, -2 * LABEL_H, 2 * LABEL_H]
-          : [0, -LABEL_H, LABEL_H];
+        const shifts = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((k) => k * LABEL_H);
         for (const shift of shifts) {
           const x = run.horizontal ? x0 : x0 + shift;
           const y = run.horizontal ? y0 + shift : y0;
