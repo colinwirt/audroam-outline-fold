@@ -121,7 +121,7 @@ function hostRegionDeco(doc: Text, regions: HostRegion[]): DecorationSet {
   return Decoration.set(out, true);
 }
 
-const FENCE_RE = /(?:^|\n)---\s*(?:payloads|sealed|enc|keyring|keys|layout)\s*---/i;
+const FENCE_RE = /(?:^|\n)---[ \t]*[A-Za-z][\w.-]*(?:[ \t]+[\w.-]+)*[ \t]*---[ \t]*\r?(?:\n|$)/;
 const FENCE_NAME: Record<string, string> = {
   payloads: 'Payloads',
   sealed: 'Sealed',

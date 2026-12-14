@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.24 — 2026-12-14
+
+Data-only trailing blocks now create a Data pill in the Text editor. The net bar `Edit data` action opens the Text pane, opens the Data pill, and reveals the selected net's data lines.
+
 ## 0.7.23 — 2026-12-14
 
 Bus nets and cell faces: a net can claim a strip of grid cells, `_` can name a cell's underside face, and through-cells can be marked.

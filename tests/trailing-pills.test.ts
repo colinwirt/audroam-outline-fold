@@ -38,6 +38,13 @@ describe('trailerBlocks', () => {
     expect(trailerBlocks('')).toEqual([]);
   });
 
+  it('recognises a data-only trailing block as a pill', () => {
+    const text = '- a\n\n--- data ---\nnet.12v/colour: yellow\nnet.12v/pins: a.out b.in\n---\n';
+    expect(trailerBlocks(text).map((b) => [b.key, b.label, b.editable])).toEqual([
+      ['data#0', 'Data', true],
+    ]);
+  });
+
   it('numbers repeated block names so each keeps its own key', () => {
     const text = '- a\n--- layout ---\nfontSize: 16\n---\n--- data ---\nx/y: 1\n---\n--- data ---\nx/z: 2\n---\n';
     expect(trailerBlocks(text).map((b) => b.key)).toEqual(['layout#0', 'data#0', 'data#1']);

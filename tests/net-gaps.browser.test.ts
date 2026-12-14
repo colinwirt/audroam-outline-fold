@@ -107,7 +107,7 @@ describe('note with no data block', () => {
       expect(await page.locator('.of-net-line-hl').allInnerTexts()).toEqual(['net.n1/colour: blue', 'net.n1/pins: ctl.spare fan.in']);
       const lines = await page.locator('.cm-line', { hasText: 'net.n1/pins' }).count();
       expect(lines).toBe(1);
-      if (!tail) expect(await page.locator('.of-trailer-pill').count()).toBe(0);
+      if (!tail) expect(await page.locator('.of-trailer-pill[data-block^="data"]').count()).toBe(1);
       await page.evaluate(() => (window as any).__undo());
       await page.waitForTimeout(200);
       expect((await text(page)).trimEnd()).toBe(src.trimEnd());

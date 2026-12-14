@@ -403,6 +403,7 @@ export interface PillSize {
 }
 
 export interface MapViewOptions {
+  onEditData?: (name: string) => void;
   /** Sub-instance regions (sealed viewer, separate record) drawn as clouds around a subtree. */
   getRegions?: () => MapRegion[];
   /**
@@ -6553,6 +6554,7 @@ export function createMapView(
         paint: () => paint(),
         pushUndo: pushDataStep,
         undo: undoMapEdit,
+        editData: opts.onEditData,
         reveal: (net, coverTop) => {
           const hostRect = host.getBoundingClientRect();
           const limit = coverTop - hostRect.top - 8;

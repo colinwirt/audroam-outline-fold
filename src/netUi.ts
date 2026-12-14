@@ -23,6 +23,7 @@ export interface NetUiHost {
   paint: () => void;
   pushUndo: (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => void;
   undo: () => boolean;
+  editData?: (name: string) => void;
   /** Pans the Map so the selected net clears the net bar. */
   reveal?: (net: string, coverTop: number) => void;
 }
@@ -334,18 +335,21 @@ export function attachNetUi(h: NetUiHost): NetUi {
     }
   }
 
-  // Edit data: open the Text pane, open the Data pill, scroll to the net and flash its lines.
   function editDataFor(name: string): void {
+    if (h.editData) {
+      h.editData(name);
+      return;
+    }
     const root = host.ownerDocument;
     const toggleBtn = root.getElementById('view-text');
     if (toggleBtn && toggleBtn.getAttribute('aria-pressed') !== 'true') toggleBtn.click();
     const textPane = root.getElementById('text');
     if (textPane && textPane.clientWidth === 0) textPane.style.width = '420px';
     const go = (tries: number) => {
+      if (flashNetLines(root, name)) return;
       const pills = [...root.querySelectorAll<HTMLButtonElement>('.of-trailer-pill')];
       const pill = pills.find((b) => (b.dataset.block ?? '').startsWith('data#'));
       if (!pill) {
-        if (!pills.length && flashNetLines(root, name)) return;
         if (tries > 0) setTimeout(() => go(tries - 1), 80);
         return;
       }
