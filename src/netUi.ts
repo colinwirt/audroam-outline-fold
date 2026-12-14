@@ -8,6 +8,7 @@ import {
   readNetRecords,
   renameNet,
   setNetColour,
+  setNetExit,
   setNetPins,
   setNetRoute,
   suggestNetColour,
@@ -211,6 +212,19 @@ export function attachNetUi(h: NetUiHost): NetUi {
       const chip = el('span', 'of-net-chip' + (missing ? ' is-missing' : ''));
       chip.dataset.pin = p;
       chip.append(el('span', '', missing ? `${p} missing` : p));
+      const leave = el('select', 'of-net-exit') as HTMLSelectElement;
+      leave.dataset.pin = p;
+      leave.setAttribute('aria-label', `${p} leaves`);
+      leave.title = 'Side this pin leaves';
+      leave.hidden = readOnlyHere();
+      for (const [value, label] of [['', 'Auto'], ['left', 'Left'], ['right', 'Right'], ['up', 'Up'], ['down', 'Down']] as const) {
+        const opt = el('option', '', label) as HTMLOptionElement;
+        opt.value = value;
+        leave.append(opt);
+      }
+      const side = rec.exits[p];
+      leave.value = side === 'left' || side === 'right' || side === 'up' || side === 'down' ? side : '';
+      chip.append(leave);
       const x = el('button', '', '×');
       x.type = 'button';
       x.dataset.remove = p;
@@ -402,6 +416,14 @@ export function attachNetUi(h: NetUiHost): NetUi {
     else nameInput.value = from;
     renderBar();
   };
+  bar.addEventListener('change', (e) => {
+    const leave = (e.target as Element).closest?.('select.of-net-exit') as HTMLSelectElement | null;
+    if (!leave || !selected) return;
+    const name = selected;
+    const pin = leave.dataset.pin!;
+    const side = leave.value;
+    commit((doc) => setNetExit(doc, name, pin, side === 'left' || side === 'right' || side === 'up' || side === 'down' ? side : null));
+  });
   nameInput.addEventListener('change', commitRename);
   nameInput.addEventListener('keydown', (e) => {
     e.stopPropagation();

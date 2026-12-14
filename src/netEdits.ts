@@ -6,6 +6,7 @@ export interface NetRecord {
   colour: string;
   pins: string[];
   route: string;
+  exits: Record<string, string>;
 }
 
 export const WIRE_PALETTE = ['red', 'black', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'grey', 'white'] as const;
@@ -34,11 +35,18 @@ export function readNetRecords(doc: Pick<OutlineFoldDoc, 'trailer'>): NetRecord[
     const m = ANY_FIELD.exec(line);
     if (!m || !m[1]!.startsWith('net.')) continue;
     const name = m[1]!.slice(4);
-    const rec = out.get(name) ?? { name, colour: '', pins: [], route: '' };
+    const rec = out.get(name) ?? { name, colour: '', pins: [], route: '', exits: {} };
     const field = m[2]!.toLowerCase();
     if (field === 'pins') rec.pins = m[3]!.split(/[\s,]+/).filter(Boolean);
     else if (field === 'colour' || field === 'color') rec.colour = m[3]!.trim().toLowerCase();
     else if (field === 'route') rec.route = m[3]!.trim().toLowerCase();
+    else if (field === 'exit') {
+      rec.exits = {};
+      for (const part of m[3]!.split(',')) {
+        const [pin, side] = part.trim().split(/\s+/);
+        if (pin && side) rec.exits[pin] = side.toLowerCase();
+      }
+    }
     out.set(name, rec);
   }
   return [...out.values()];
@@ -94,6 +102,36 @@ export function setNetColour(doc: OutlineFoldDoc, name: string, colour: string):
 /** `top` or `bottom` writes the route line; null (Auto) removes it. */
 export function setNetRoute(doc: OutlineFoldDoc, name: string, route: 'top' | 'bottom' | null): boolean {
   return withData(doc, (lines) => setField(lines, name, 'route', route));
+}
+
+const EXIT_SIDES = new Set(['left', 'right', 'up', 'down']);
+
+/** One pin's leave side. Null removes that pin from the exit line, and removes the line when none remain. */
+export function setNetExit(doc: OutlineFoldDoc, name: string, pin: string, side: 'left' | 'right' | 'up' | 'down' | null): boolean {
+  if (side && !EXIT_SIDES.has(side)) return false;
+  return withData(doc, (lines) => {
+    const line = linesOf(lines, name).filter((x) => x.m![3]!.toLowerCase() === 'exit').at(-1);
+    const order: string[] = [];
+    const map = new Map<string, string>();
+    if (line) {
+      for (const part of line.m![4]!.split(',')) {
+        const [p, s] = part.trim().split(/\s+/);
+        if (!p || !s || map.has(p)) continue;
+        order.push(p);
+        map.set(p, s.toLowerCase());
+      }
+    }
+    if (side) {
+      if (!map.has(pin)) order.push(pin);
+      map.set(pin, side);
+    } else {
+      map.delete(pin);
+      const at = order.indexOf(pin);
+      if (at >= 0) order.splice(at, 1);
+    }
+    const value = order.filter((p) => map.has(p)).map((p) => `${p} ${map.get(p)}`).join(', ');
+    return setField(lines, name, 'exit', value || null);
+  });
 }
 
 export function setNetPins(doc: OutlineFoldDoc, name: string, pins: readonly string[]): boolean {

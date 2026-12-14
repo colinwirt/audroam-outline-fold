@@ -62,6 +62,7 @@ describe('View from here', () => {
       expect(await page.locator(sel).isVisible()).toBe(false);
     }
     expect(await page.locator('.of-net-chip button:visible').count()).toBe(0);
+    expect(await page.locator('.of-net-exit:visible').count()).toBe(0);
     expect(await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).isVisible()).toBe(true);
     await tapPin(page, 'ctl.spare');
     expect(await page.locator('.of-pin-menu').isVisible()).toBe(false);

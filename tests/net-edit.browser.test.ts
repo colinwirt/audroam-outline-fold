@@ -111,7 +111,30 @@ describe('net bar (real Map, invented note)', () => {
     expect(await data(page)).toContain('net.3v3/pins: psu.3v3 ctl.3v3 sa.vcc\n');
     await tapWire(page, 'f');
     const missing = page.locator('.of-net-chip.is-missing');
-    expect(await missing.allInnerTexts()).toEqual(['ghost.pin missing\n×']);
+    expect(await missing.locator('span').first().innerText()).toBe('ghost.pin missing');
+    expect(await missing.locator('select').inputValue()).toBe('');
+    expect(await missing.locator('button').innerText()).toBe('×');
+  }, 60_000);
+
+  it('a pin chip leave menu writes net.<name>/exit, and Auto removes that pin', async () => {
+    const page = await open();
+    await tapWire(page, 'gnd');
+    const setLeave = (pin: string, side: string) => page.evaluate(([pin, side]) => {
+      const leave = document.querySelector(`select.of-net-exit[data-pin="${pin}"]`) as HTMLSelectElement;
+      leave.value = side;
+      leave.dispatchEvent(new Event('change', { bubbles: true }));
+    }, [pin, side] as const);
+    await setLeave('psu.gnd', 'left');
+    await page.waitForTimeout(150);
+    expect(await data(page)).toContain('net.gnd/exit: psu.gnd left');
+    expect(await page.locator('select.of-net-exit[data-pin="psu.gnd"]').inputValue()).toBe('left');
+    await setLeave('ctl.gnd', 'down');
+    await page.waitForTimeout(150);
+    expect(await data(page)).toContain('net.gnd/exit: psu.gnd left, ctl.gnd down');
+    await setLeave('psu.gnd', '');
+    await page.waitForTimeout(150);
+    const exit = (await data(page)).split('\n').find((l) => l.includes('/exit'));
+    expect(exit).toBe('net.gnd/exit: ctl.gnd down');
   }, 60_000);
 
   it('renaming in place renames every net.<name>/ line', async () => {

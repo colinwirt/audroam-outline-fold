@@ -2069,6 +2069,13 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   border: 0;
   padding: 0 3px;
 }
+.of-net-exit {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: 11px var(--of-font);
+  cursor: pointer;
+}
 .of-net-bar .of-net-btn,
 .of-net-bar .of-net-icon {
   padding: 4px 8px;

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.26 — 2026-12-15
+
+Each pin chip on the net bar has a leave-side menu: Auto, Left, Right, Up, Down. It writes `net.<name>/exit`. Auto removes that pin from the line.
+
 ## 0.7.25 — 2026-12-14
 
 The Text editor handle exposes `openBlock(name)` for direct opening of trailing block pills.
