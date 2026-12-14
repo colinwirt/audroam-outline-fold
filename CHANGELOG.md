@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.28 — 2026-12-15
+
+A wire that goes around a pill uses the same lanes as the wires already on that side, so it no longer sits on the outlet beside it.
+
 ## 0.7.27 — 2026-12-15
 
 Parallel wire lanes are 16px apart. A second wire that would share a cell gap leaves the grid beside that board instead of stacking on the first.

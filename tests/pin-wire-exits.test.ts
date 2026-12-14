@@ -45,6 +45,26 @@ describe('strict route for pins on a box edge', () => {
     expect(draw(['a.s', 'b.s'], 'bottom')).toBe(draw(['a.s', 'b.s']));
   });
 
+  it('a wire around the top stays a lane away from the wire on that side', () => {
+    const round: PinWire = { net: 'tx', colour: 'yellow', pins: ['a.n', 'b.n'], route: 'bottom' };
+    const over: PinWire = { net: 'rx', colour: 'green', pins: ['a.e', 'b.w'], route: 'top' };
+    const svg = pinWiresSvg([round, over], ports, [pillA, pillB]);
+    const d = (net: string) => new RegExp('data-net="' + net + '"[^>]* d="([^"]*)"').exec(svg)![1]!;
+    const pts = (net: string) => {
+      const n = (d(net).match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+      const out: { x: number; y: number }[] = [];
+      for (let i = 0; i + 1 < n.length; i += 2) out.push({ x: n[i]!, y: n[i + 1]! });
+      return out;
+    };
+    const spine = (net: string) => {
+      const xs = pts(net).map((p) => p.x).filter((x) => x > pillA.x + pillA.w && x < pillA.x + pillA.w + 40);
+      const counts = new Map<number, number>();
+      for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);
+      return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]![0];
+    };
+    expect(Math.abs(spine('tx') - spine('rx'))).toBeGreaterThanOrEqual(16);
+  });
+
   it('with no route the wires are as they were', () => {
     expect(draw(['a.e', 'b.w'])).toBe(draw(['a.e', 'b.w'], undefined));
     expect(Math.min(...ys(draw(['a.e', 'b.w'])))).toBeGreaterThanOrEqual(pillA.y);

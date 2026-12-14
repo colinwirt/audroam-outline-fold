@@ -405,6 +405,17 @@ function sentLeft(wire: PinWire, a: WirePort, b: WirePort): boolean {
   return left(a) && left(b);
 }
 
+/**
+ * The side of the pill a lead actually runs along. A pin sent the long way round
+ * travels the side it leaves from, so it shares lanes with the wires already there.
+ */
+function bandOf(port: WirePort, facing: Facing, route: BypassSide | undefined): Exit {
+  const kind = exitOf(port, facing, route);
+  if (!kind || !route || port.side === 'grid' || port.side === 'e' || port.side === 'w') return kind;
+  const own = (kind === 'up' && port.side === 'n') || (kind === 'down' && port.side === 's');
+  return own ? kind : kind === 'down' ? 'up' : 'down';
+}
+
 const isTopRow = (p: WirePort) => p.cell.y <= p.grid.y + 6;
 const isBottomRow = (p: WirePort) => p.cell.y + p.cell.h >= p.grid.y + p.grid.h - 6;
 
@@ -433,19 +444,21 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     const y = kind === 'up' ? top : bottom;
     const cy = p.cell.y + p.cell.h / 2;
     const edgeX = leave === 'r' ? p.cell.x + p.cell.w : p.cell.x;
-    const gx = onOuterColumn(p, leave) ? (leave === 'r' ? pill.x + pill.w + STUB : pill.x - STUB) : edgeX + (leave === 'r' ? 1 : -1) * (PIN_GAP / 2);
+    const out = STUB + lane * LANE;
+    const gx = onOuterColumn(p, leave) ? (leave === 'r' ? pill.x + pill.w + out : pill.x - out) : edgeX + (leave === 'r' ? 1 : -1) * (PIN_GAP / 2);
     return [{ x: edgeX, y: cy }, { x: gx, y: cy }, { x: gx, y }, { x: outX, y }];
   }
   if (route && p.side !== 'grid' && kind) {
     const y = kind === 'up' ? top : bottom;
     const own = (kind === 'up' && p.side === 'n') || (kind === 'down' && p.side === 's');
     if (own) return [start, { x: p.x, y }, { x: outX, y }];
+    const out = STUB + lane * LANE;
     if (p.side === 'e' || p.side === 'w') {
-      const edge = p.side === 'e' ? pill.x + pill.w + STUB : pill.x - STUB;
+      const edge = p.side === 'e' ? pill.x + pill.w + out : pill.x - out;
       return [start, { x: edge, y: p.y }, { x: edge, y }, { x: outX, y }];
     }
-    const near = p.side === 'n' ? pill.y - STUB / 2 : pill.y + pill.h + STUB / 2;
-    const side = facing === 'r' ? pill.x + pill.w + STUB / 2 : pill.x - STUB / 2;
+    const near = p.side === 'n' ? pill.y - out : pill.y + pill.h + out;
+    const side = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
     return [start, { x: p.x, y: near }, { x: side, y: near }, { x: side, y }, { x: outX, y }];
   }
   if (p.side === 'grid') {
@@ -717,9 +730,9 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   const laneOf = new Map<string, number>();
   const groups = new Map<string, typeof ends>();
   for (const e of ends) {
-    const kind = exitOf(e.port, e.facing, e.route);
-    if (!kind) continue;
-    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), kind, e.facing].join(':');
+    const band = bandOf(e.port, e.facing, e.route);
+    if (!band) continue;
+    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), band, e.facing].join(':');
     groups.set(key, [...(groups.get(key) ?? []), e]);
   }
   for (const [key, list] of groups) {
