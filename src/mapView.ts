@@ -194,7 +194,7 @@ import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } f
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
-import { pinBusBandsSvg, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
+import { pinBusBandsSvg, pinWarningsFor, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
 import { readDataFields } from './dataBlock.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
@@ -403,6 +403,7 @@ export interface PillSize {
 }
 
 export interface MapViewOptions {
+  /** Wires-bar Edit data. The host focuses the data pill and reveals `net.<name>`. */
   onEditData?: (name: string) => void;
   /** Sub-instance regions (sealed viewer, separate record) drawn as clouds around a subtree. */
   getRegions?: () => MapRegion[];
@@ -6462,7 +6463,7 @@ export function createMapView(
       ${foldChrome}
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
-      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot }) : ''}
+      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc)) : [] }) : ''}
       ${pinBox && n.writtenId ? pinPortsMarkup(pinBox, n.writtenId, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD) : ''}
       ${timeLeaf ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;

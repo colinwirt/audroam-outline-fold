@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.25 — 2026-12-14
+
+The Text editor handle exposes `openBlock(name)` for direct opening of trailing block pills.
+
+`focusBlock(name)` opens that pill and puts the caret on it. `revealKey(key)` selects the first editor line stored under that key. A net field line's key is `net.<name>`. The wires-bar Edit data button calls those two.
+
+A pin box with a warning draws an amber mark. The mark's tooltip lists the pinout warnings and the wire warnings that name that part or one of its nets.
+
+A wire sent down the left of the first column runs 75px clear of that board. A label that would sit on another wire shifts beside its own wire. Column-skipping wires that overlap take separate lanes, and the longer span stays outside the shorter one.
+
 ## 0.7.24 — 2026-12-14
 
 Data-only trailing blocks now create a Data pill in the Text editor. The net bar `Edit data` action opens the Text pane, opens the Data pill, and reveals the selected net's data lines.

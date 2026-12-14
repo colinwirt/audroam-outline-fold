@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
-import { pinColours, pinJumps, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
+import { pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
 import { nodePinBox, pinAnchors, pinBoxSvg } from '../src/pinout.js';
 
@@ -124,6 +124,9 @@ describe('bus nets and grid faces', () => {
     const codes = pinWireDiagnostics(readDataFields(doc)).map((d) => d.code);
     expect(codes).toContain('face-net-conflict');
     expect(codes).toContain('bad-bus-range');
+    const onPart = pinWarningsFor('h1', readDataFields(doc)).map((d) => d.code);
+    expect(onPart).toEqual(expect.arrayContaining(['face-net-conflict', 'bad-bus-range']));
+    expect(pinWarningsFor('other', readDataFields(doc))).toEqual([]);
   });
 });
 
@@ -207,6 +210,17 @@ describe('wire routing', () => {
     expect(pinWiresSvg([wire('x', 'red', 'b.in', 'b.out')], ports, obstacles)).toBe('');
     const svg = pinWiresSvg([wire('chain', 'red', 'a.out', 'b.in', 'b.out', 'c.in')], ports, obstacles);
     expect(pathsOf(svg)).toHaveLength(2);
+  });
+
+  it('keeps a wire sent down the left of the first column clear of the board', () => {
+    const below = pill(0, 280);
+    const left = new Map<string, WirePort>([
+      ['a.p', port('a.p', { x: 0, y: 130 }, 'w', A)],
+      ['d.p', port('d.p', { x: 0, y: 310 }, 'w', below)],
+    ]);
+    const svg = pinWiresSvg([{ net: 'gnd', colour: 'black', pins: ['a.p', 'd.p'], exits: { 'a.p': 'left', 'd.p': 'left' } }], left, [A, below]);
+    const xs = nums(pathsOf(svg)[0]!.d).filter((_, i) => i % 2 === 0);
+    expect(Math.min(...xs)).toBeLessThanOrEqual(A.x - 75);
   });
 
   it('gives wires that leave over the same side their own lanes', () => {

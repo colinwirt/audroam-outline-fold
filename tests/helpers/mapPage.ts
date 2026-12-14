@@ -34,6 +34,13 @@ window.__mount = (text, opts = {}) => {
     getFocusId: () => focus,
     setFocusId: (id) => { focus = id || ''; },
     onChange: () => map.paint(),
+    onEditData: (name) => {
+      editor.show(true);
+      const pane = document.getElementById('text');
+      if (pane && pane.clientWidth === 0) pane.style.width = '420px';
+      editor.focusBlock('data');
+      editor.revealKey('net.' + name);
+    },
   });
   map.ensurePositions();
   map.bindGestures();

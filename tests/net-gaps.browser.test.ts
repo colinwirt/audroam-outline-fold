@@ -104,7 +104,11 @@ describe('note with no data block', () => {
       if (tail) expect(t.indexOf('--- layout ---')).toBeLessThan(t.indexOf('--- data ---'));
       await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).click();
       await page.waitForTimeout(900);
-      expect(await page.locator('.of-net-line-hl').allInnerTexts()).toEqual(['net.n1/colour: blue', 'net.n1/pins: ctl.spare fan.in']);
+      const selected = await page.evaluate(() => {
+        const sel = (window as any).__editor.selection() as { from: number; to: number };
+        return ((window as any).__text() as string).slice(sel.from, sel.to);
+      });
+      expect(selected).toBe('net.n1/colour: blue');
       const lines = await page.locator('.cm-line', { hasText: 'net.n1/pins' }).count();
       expect(lines).toBe(1);
       if (!tail) expect(await page.locator('.of-trailer-pill[data-block^="data"]').count()).toBe(1);

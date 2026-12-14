@@ -23,6 +23,7 @@ export interface NetUiHost {
   paint: () => void;
   pushUndo: (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => void;
   undo: () => boolean;
+  /** Wires-bar Edit data. The host focuses the data pill and reveals `net.<name>`. */
   editData?: (name: string) => void;
   /** Pans the Map so the selected net clears the net bar. */
   reveal?: (net: string, coverTop: number) => void;
@@ -336,42 +337,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   function editDataFor(name: string): void {
-    if (h.editData) {
-      h.editData(name);
-      return;
-    }
-    const root = host.ownerDocument;
-    const toggleBtn = root.getElementById('view-text');
-    if (toggleBtn && toggleBtn.getAttribute('aria-pressed') !== 'true') toggleBtn.click();
-    const textPane = root.getElementById('text');
-    if (textPane && textPane.clientWidth === 0) textPane.style.width = '420px';
-    const go = (tries: number) => {
-      if (flashNetLines(root, name)) return;
-      const pills = [...root.querySelectorAll<HTMLButtonElement>('.of-trailer-pill')];
-      const pill = pills.find((b) => (b.dataset.block ?? '').startsWith('data#'));
-      if (!pill) {
-        if (tries > 0) setTimeout(() => go(tries - 1), 80);
-        return;
-      }
-      if (pill.getAttribute('aria-expanded') !== 'true') pill.click();
-      setTimeout(() => flashNetLines(root, name), 60);
-    };
-    go(10);
-  }
-
-  function flashNetLines(root: Document, name: string): boolean {
-    const re = new RegExp(`^\\s*net\\.${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}/`);
-    const lines = [...root.querySelectorAll<HTMLElement>('.cm-line')].filter((l) => re.test(l.textContent ?? ''));
-    if (!lines.length) return false;
-    lines[0]!.scrollIntoView({ block: 'center' });
-    const until = Date.now() + 1600;
-    const mark = () => {
-      const now = [...root.querySelectorAll<HTMLElement>('.cm-line')].filter((l) => re.test(l.textContent ?? ''));
-      for (const l of now) l.classList.toggle('of-net-line-hl', Date.now() < until);
-      if (Date.now() < until) setTimeout(mark, 100);
-    };
-    mark();
-    return true;
+    h.editData?.(name);
   }
 
   function readOnlyHere(): boolean {

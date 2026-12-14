@@ -144,6 +144,9 @@ describe('pin box layout', () => {
     expect(box.pins.map((p) => p.name)).toEqual(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
     expect(box.hidden).toEqual(['h7']);
     expect(box.diagnostics.map((d) => d.code)).toEqual(['grid-full']);
+    const svg = pinBoxSvg(box, 0, 0);
+    expect(svg).toContain('map-pin-warn');
+    expect(svg).toContain('has no cell for 1 pin');
     const [h1, h2, h3] = box.pins;
     expect(h2!.y).toBe(h1!.y);
     expect(h2!.x).toBeGreaterThan(h1!.x);

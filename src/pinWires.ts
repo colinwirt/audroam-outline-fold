@@ -167,6 +167,18 @@ export function pinWireDiagnostics(data: DataFields): TagDiagnostic[] {
   return out;
 }
 
+/** Wire warnings that belong on this part: they name it, or they name a net that uses one of its pins. */
+export function pinWarningsFor(owner: string, data: DataFields): TagDiagnostic[] {
+  const mine = new Set(
+    readNets(data).filter((w) => w.net && w.pins.some((p) => p === owner || p.startsWith(owner + '.'))).map((w) => w.net as string),
+  );
+  return pinWireDiagnostics(data).filter((d) => {
+    if (d.message.includes(owner + '.') || d.message.includes(owner + '/')) return true;
+    const net = /^net\.([^/\s]+)/.exec(d.message)?.[1];
+    return !!net && mine.has(net);
+  });
+}
+
 const pairKey = (a: string, b: string) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
 
 function inBusRange(col: number, row: number, from: GridCell, to: GridCell): boolean {
@@ -310,6 +322,7 @@ type Facing = 'r' | 'l';
 
 const STUB = 8;
 const LANE = 8;
+const LEFT_CHANNEL = 75;
 const CORNER = 5;
 const LABEL_H = 13;
 const LABEL_CHAR_W = 5.6;
@@ -682,7 +695,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   if (!segments.length) return '';
 
   const rightEdge = (col: number) => Math.max(...pills.filter((p) => Math.round(p.x) === lefts[col]).map((p) => p.x + p.w));
-  const gapCentre = (g: number) => (g < 0 ? lefts[0]! - 30 : (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2);
+  const gapCentre = (g: number) => (g < 0 ? lefts[0]! - LEFT_CHANNEL : (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2);
 
   const plans = segments.map((s) => {
     const [ra, rb] = endRoutes(s);
@@ -740,7 +753,19 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     return gapCentre(g) + (list.indexOf(i) - (list.length - 1) / 2) * LANE;
   };
 
-  const bypassCount = new Map<string, number>();
+  const bypassRank = (i: number, side: BypassSide) => {
+    const s = segments[i]!;
+    let rank = 0;
+    for (let j = 0; j < segments.length; j++) {
+      if (j === i || sideOf[j] !== side) continue;
+      const o = segments[j]!;
+      if (o.colB <= o.colA + 1) continue;
+      const contains = s.colA <= o.colA && s.colB >= o.colB && (s.colA !== o.colA || s.colB !== o.colB);
+      const overlap = s.colA < o.colB && o.colA < s.colB;
+      if (contains || (overlap && j < i)) rank++;
+    }
+    return rank;
+  };
   const routed: Routed[] = segments.map((s, i) => {
     const la = leads[i]!.a;
     const lb = leads[i]!.b;
@@ -756,9 +781,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
       const x1 = channelX(s.colA, i);
       const x2 = channelX(s.colB - 1, i);
       const side = bypassSide(s, ya, yb, span);
-      const key = s.colA + ':' + s.colB + ':' + side;
-      const k = bypassCount.get(key) ?? 0;
-      bypassCount.set(key, k + 1);
+      const k = bypassRank(i, side);
       const y = s.wire.route
         ? nearestPass(side, ya, yb, between, k)
         : side === 'top'
@@ -857,13 +880,20 @@ function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[], li
   for (const pass of [0, 1]) {
     for (const run of runs) {
       for (const t of pass ? along(run) : [0.5, 0.35, 0.65, 0.22, 0.78]) {
-        const x = run.a.x + (run.b.x - run.a.x) * t;
-        const y = run.a.y + (run.b.y - run.a.y) * t;
-        const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
-        if (placed.some((r) => overlaps(box, r))) continue;
-        const n = crossings(box, lines);
-        if (!n) return { x, y, crossed: 0 };
-        if (!best || n < best.n) best = { at: { x, y }, n };
+        const x0 = run.a.x + (run.b.x - run.a.x) * t;
+        const y0 = run.a.y + (run.b.y - run.a.y) * t;
+        const shifts = run.horizontal
+          ? [0, -LABEL_H, LABEL_H, -2 * LABEL_H, 2 * LABEL_H]
+          : [0, -LABEL_H, LABEL_H];
+        for (const shift of shifts) {
+          const x = run.horizontal ? x0 : x0 + shift;
+          const y = run.horizontal ? y0 + shift : y0;
+          const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
+          if (placed.some((r) => overlaps(box, r))) continue;
+          const n = crossings(box, lines);
+          if (!n) return { x, y, crossed: 0 };
+          if (!best || n < best.n) best = { at: { x, y }, n };
+        }
       }
     }
   }

@@ -28,6 +28,7 @@ import type { RegionId } from '../hostApi.js';
 import type { OutlineDocHandle } from '../outlineDoc.js';
 import { dropUnattachedLayoutEntries } from '../textMerge.js';
 import { BLOCK_FENCE, BLOCK_HEADER, normalBlockName } from '../trailingBlocks.js';
+import { lineKeyField } from './lineKeys.js';
 
 /** A host block widget placed after the first line containing `line`. */
 export interface HostRegion {
@@ -69,6 +70,11 @@ export interface TextEditorHandle {
   lineBox(pos: number): { top: number; bottom: number };
   selectRange(from: number, to: number): void;
   markLine(from: number, to: number): void;
+  openBlock(name: string): boolean;
+  /** Open the named trailer pill and put the caret on it. */
+  focusBlock(name: string): boolean;
+  /** Select the first editor line stored under `key`. */
+  revealKey(key: string): boolean;
   setRegions(list: HostRegion[]): void;
   /** Re-scan secure zones (session state or autoWidth changed). */
   refresh(): void;
@@ -249,9 +255,9 @@ class TrailerPill extends WidgetType {
   ignoreEvent(): boolean { return true; }
 }
 
-function trailerDeco(doc: Text, open: ReadonlySet<string>): DecorationSet {
+function trailerDeco(blocks: readonly TrailerBlock[], open: ReadonlySet<string>): DecorationSet {
   const ranges = [];
-  for (const b of trailerBlocks(doc.toString())) {
+  for (const b of blocks) {
     const shown = open.has(b.key);
     const pill = new TrailerPill(b.key, b.label, shown, b.editable);
     if (!shown) {
@@ -264,8 +270,11 @@ function trailerDeco(doc: Text, open: ReadonlySet<string>): DecorationSet {
   return Decoration.set(ranges, true);
 }
 
-const trailerFold = StateField.define<{ open: ReadonlySet<string>; deco: DecorationSet }>({
-  create: (s) => ({ open: new Set(), deco: trailerDeco(s.doc, new Set()) }),
+const trailerFold = StateField.define<{ open: ReadonlySet<string>; deco: DecorationSet; blocks: TrailerBlock[] }>({
+  create: (s) => {
+    const blocks = trailerBlocks(s.doc.toString());
+    return { open: new Set(), deco: trailerDeco(blocks, new Set()), blocks };
+  },
   update(v, tr) {
     let open = v.open;
     for (const e of tr.effects) {
@@ -274,7 +283,10 @@ const trailerFold = StateField.define<{ open: ReadonlySet<string>; deco: Decorat
       if (e.value.open) next.add(e.value.key); else next.delete(e.value.key);
       open = next;
     }
-    if (open !== v.open || tr.docChanged) return { open, deco: trailerDeco(tr.state.doc, open) };
+    if (open !== v.open || tr.docChanged) {
+      const blocks = tr.docChanged ? trailerBlocks(tr.state.doc.toString()) : v.blocks;
+      return { open, deco: trailerDeco(blocks, open), blocks };
+    }
     return v;
   },
   provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
@@ -431,7 +443,7 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
     ];
   }));
   if (opts.protectTrailer !== false) {
-    ext.push(trailerFold);
+    ext.push(trailerFold, lineKeyField);
     // The row carries the gap between pills as padding: CodeMirror measures a block widget with getBoundingClientRect, which leaves margins out.
     ext.push(EditorView.baseTheme({
       '.of-trailer-row': { padding: '2px 0' },
@@ -520,6 +532,30 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
     markLine(from: number, to: number) {
       if (scrollFocusedZone(view)) return;
       view.dispatch({ selection: { anchor: clamp(from), head: clamp(to) }, scrollIntoView: true });
+    },
+    openBlock(name: string) {
+      const target = view.state.field(trailerFold, false)?.blocks.find((block) => block.key.startsWith(name.toLowerCase() + '#'));
+      if (!target) return false;
+      view.dispatch({ effects: setBlockOpen.of({ key: target.key, open: true }) });
+      return true;
+    },
+    focusBlock(name: string) {
+      const target = view.state.field(trailerFold, false)?.blocks.find((block) => block.key.startsWith(name.toLowerCase() + '#'));
+      if (!target) return false;
+      view.focus();
+      view.dispatch({
+        effects: setBlockOpen.of({ key: target.key, open: true }),
+        selection: { anchor: target.from },
+        scrollIntoView: true,
+      });
+      return true;
+    },
+    revealKey(key: string) {
+      const hit = view.state.field(lineKeyField, false)?.get(key);
+      if (!hit) return false;
+      view.focus();
+      view.dispatch({ selection: { anchor: hit.from, head: hit.to }, scrollIntoView: true });
+      return true;
     },
     setRegions(list: HostRegion[]) { view.dispatch({ effects: setHostRegions.of(list || []) }); },
     refresh() { view.dispatch({ effects: refreshZones.of(null) }); },

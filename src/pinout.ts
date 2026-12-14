@@ -593,9 +593,11 @@ const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
  * `map-jump-hit` chip for its first target, so the Map's jump click handles it.
  * `hot` marks a pin a jump has just landed on.
  */
-export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner?: string | null; hot?: string | null } = {}): string {
+export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner?: string | null; hot?: string | null; warnings?: TagDiagnostic[] } = {}): string {
   const parts: string[] = [];
-  parts.push(`<g class="map-pin-box map-pin-${box.mode}" transform="translate(${x} ${y})">`);
+  const warnings = [...box.diagnostics];
+  for (const w of opts.warnings ?? []) if (!warnings.some((d) => d.message === w.message)) warnings.push(w);
+  parts.push(`<g class="map-pin-box map-pin-${box.mode}${warnings.length ? ' has-warn' : ''}" transform="translate(${x} ${y})">`);
   parts.push(`<rect class="map-pin-body" x="${box.body.x}" y="${box.body.y}" width="${box.body.w}" height="${box.body.h}" rx="3" ry="3"/>`);
   if (box.mode === 'grid') {
     const cellW = box.pins[0]?.w ?? PIN_CELL_MIN_W;
@@ -626,6 +628,12 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
     } else {
       parts.push(`<g class="${cls}" ${attrs}><title>${escXml(tip)}</title>${cell}</g>`);
     }
+  }
+  if (warnings.length) {
+    const tip = warnings.map((d) => d.message).join('\n');
+    const cx = box.body.x + box.body.w - 8;
+    const cy = box.body.y + 8;
+    parts.push(`<g class="map-pin-warn" aria-label="${warnings.length} pin warning${warnings.length === 1 ? '' : 's'}"><title>${escXml(tip)}</title><circle cx="${cx}" cy="${cy}" r="6"/><text x="${cx}" y="${cy + 3}" text-anchor="middle">!</text></g>`);
   }
   parts.push('</g>');
   return parts.join('');

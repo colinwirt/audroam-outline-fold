@@ -177,4 +177,21 @@ describe('wires that share a column gap or the lanes over a board', () => {
     expect(Math.min(...top('east'))).not.toBe(Math.min(...top('west')));
     expect(crossingsBetween(points(svg, 'east'), points(svg, 'west'))).toBeLessThanOrEqual(1);
   });
+
+  it('a span inside another takes the inner lane and does not share it', () => {
+    const A: Rect = { x: 0, y: 80, w: 80, h: 60 };
+    const B: Rect = { x: 200, y: 80, w: 80, h: 60 };
+    const C: Rect = { x: 400, y: 80, w: 80, h: 60 };
+    const D: Rect = { x: 600, y: 80, w: 80, h: 60 };
+    const ps = new Map<string, WirePort>([
+      ['a.p', edge('a.p', 80, 100, 'e', A)],
+      ['b.p', edge('b.p', 280, 100, 'e', B)],
+      ['c.p', edge('c.p', 400, 100, 'w', C)],
+      ['d.p', edge('d.p', 600, 100, 'w', D)],
+    ]);
+    const svg = pinWiresSvg([net('outer', 'red', ['a.p', 'd.p']), net('inner', 'blue', ['b.p', 'c.p'])], ps, [A, B, C, D]);
+    const top = (name: string) => Math.min(...points(svg, name).map((p) => p.y));
+    expect(top('outer')).toBeLessThan(top('inner'));
+    expect(crossingsBetween(points(svg, 'outer'), points(svg, 'inner'))).toBe(0);
+  });
 });

@@ -11,6 +11,11 @@ export interface NetRecord {
 export const WIRE_PALETTE = ['red', 'black', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'grey', 'white'] as const;
 
 const FIELD_LINE = /^([ \t]*)net\.([^/\s]+)\/([A-Za-z][\w-]*)[ \t]*:[ \t]*(.*?)[ \t\r]*$/;
+
+export function netLineKey(line: string): string | null {
+  const m = FIELD_LINE.exec(line);
+  return m ? `net.${m[2]}` : null;
+}
 const ANY_FIELD = /^[ \t]*([A-Za-z0-9][A-Za-z0-9_.-]*)\/([A-Za-z][\w-]*)[ \t]*:[ \t]*(.*?)[ \t\r]*$/;
 
 type RawSlot = Extract<TrailerSlot, { block: 'raw' }>;

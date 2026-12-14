@@ -21,6 +21,13 @@ const editorText = (page: Page) => page.evaluate(() => (window as any).__editor.
 const visibleText = (page: Page) => page.locator('.cm-content').innerText();
 
 describe('trailing block pills (real editor, invented note)', () => {
+  it('opens a named block through the editor handle', async () => {
+    const page = await open();
+    const opened = await page.evaluate(() => (window as any).__editor.openBlock('data'));
+    expect(opened).toBe(true);
+    expect(await expanded(page)).toEqual({ Payloads: 'false', Keyring: 'false', Layout: 'false', Data: 'true' });
+  }, 60_000);
+
   it('shows one closed pill per block and none of the block text', async () => {
     const page = await open();
     expect(await page.locator('.of-trailer-pill').allInnerTexts()).toEqual(['▸\nPayloads', '▸\nKeyring', '▸\nLayout', '▸\nData']);

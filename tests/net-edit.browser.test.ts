@@ -143,7 +143,11 @@ describe('net bar (real Map, invented note)', () => {
     await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).click();
     await page.waitForTimeout(700);
     expect(await page.locator('.of-trailer-pill[data-block^="data"]').getAttribute('aria-expanded')).toBe('true');
-    expect(await page.locator('.of-net-line-hl').allInnerTexts()).toEqual(['net.b/colour: yellow', 'net.b/pins: sb.out ctl.sig_b']);
+    const selected = await page.evaluate(() => {
+      const sel = (window as any).__editor.selection() as { from: number; to: number };
+      return ((window as any).__text() as string).slice(sel.from, sel.to);
+    });
+    expect(selected).toBe('net.b/colour: yellow');
   }, 60_000);
 
   it('changes stay in the note text, and the locked layout block is untouched', async () => {

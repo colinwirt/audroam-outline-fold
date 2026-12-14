@@ -591,6 +591,18 @@
   font-size: 10px;
   pointer-events: none;
 }
+.map-pin-box.has-warn .map-pin-body {
+  stroke: #b45309;
+}
+.map-pin-warn circle {
+  fill: #b45309;
+}
+.map-pin-warn text {
+  fill: #fff;
+  font-family: var(--of-font);
+  font-size: 9px;
+  font-weight: 700;
+}
 .map-pin.is-wired .map-pin-cell {
   fill: #dbe6f5;
   fill-opacity: 1;
