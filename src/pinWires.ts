@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
 import type { TagDiagnostic } from './tagPlugins.js';
-import { PIN_GAP, nodePinout, pinAnchor } from './pinout.js';
+import { PIN_CELL_H, PIN_GAP, layoutPinBox, nodePinout, pinAnchor, pinBoxOptions, parseCellAddress, type GridCell } from './pinout.js';
 
 /** A coloured connection on the Map: one net from the data block, or one <r:> jump between pins. */
 export interface PinWire {
@@ -15,6 +15,8 @@ export interface PinWire {
   route?: BypassSide;
   /** Side a pin leaves its cell by, by pin anchor, from `net.<name>/exit`. */
   exits?: Record<string, ExitHint>;
+  /** At least one end names the underside face. */
+  underside?: true;
 }
 
 export type BypassSide = 'top' | 'bottom';
@@ -55,6 +57,34 @@ export function pinJumps(doc: Pick<OutlineFoldDoc, 'nodes'>): PinJump[] {
 
 const NET_ID = /^net\.(.+)$/;
 
+export interface PinBus {
+  net: string;
+  colour: string;
+  owner: string;
+  from: GridCell;
+  to: GridCell;
+  range: string;
+}
+
+const BUS_RANGE = /^([A-Za-z0-9][A-Za-z0-9_.-]*)\.([A-Za-z]{1,3}[1-9]\d{0,2})\.{2}([A-Za-z]{1,3}[1-9]\d{0,2})$/;
+
+/** A stripboard-style bus claimed by `net.<name>/bus: owner.A1..H1`. */
+export function readBuses(data: DataFields): PinBus[] {
+  const out: PinBus[] = [];
+  for (const [id, rec] of data) {
+    const m = NET_ID.exec(id);
+    if (!m) continue;
+    const text = (rec.bus ?? '').trim();
+    const range = BUS_RANGE.exec(text);
+    if (!range) continue;
+    const from = parseCellAddress(range[2]!);
+    const to = parseCellAddress(range[3]!);
+    if (!from || !to) continue;
+    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), owner: range[1]!, from, to, range: text });
+  }
+  return out;
+}
+
 function routeOf(rec: Record<string, string>): BypassSide | undefined {
   const v = (rec.route ?? '').trim().toLowerCase();
   return v === 'top' || v === 'bottom' ? v : undefined;
@@ -80,12 +110,12 @@ export function readNets(data: DataFields): PinWire[] {
   const out: PinWire[] = [];
   for (const [id, rec] of data) {
     const m = NET_ID.exec(id);
-    if (!m || !rec.pins) continue;
-    const pins = rec.pins.split(/[\s,]+/).filter(Boolean);
-    if (pins.length < 2) continue;
+    if (!m || (!rec.pins && !rec.bus)) continue;
+    const pins = (rec.pins ?? '').split(/[\s,]+/).filter(Boolean);
+    if (pins.length < 2 && !rec.bus) continue;
     const route = routeOf(rec);
     const exits = exitsOf(rec, pins);
-    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins, ...(route ? { route } : {}), ...(exits ? { exits } : {}) });
+    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins, ...(route ? { route } : {}), ...(exits ? { exits } : {}), ...(pins.some((pin) => pin.endsWith('_')) ? { underside: true as const } : {}) });
   }
   return out;
 }
@@ -96,31 +126,118 @@ export function readNets(data: DataFields): PinWire[] {
  */
 export function pinWireDiagnostics(data: DataFields): TagDiagnostic[] {
   const out: TagDiagnostic[] = [];
+  const faceNets = new Map<string, string[]>();
   for (const [id, rec] of data) {
     const m = NET_ID.exec(id);
     if (!m) continue;
+    const net = m[1]!;
+    for (const pin of (rec.pins ?? '').split(/[\s,]+/).filter(Boolean)) {
+      const dot = pin.lastIndexOf('.');
+      if (dot < 1) continue;
+      const face = pin.endsWith('_') ? 'bottom' : 'top';
+      const key = pin.slice(0, dot) + '.' + pin.slice(dot + 1).replace(/_$/, '') + ':' + face;
+      const nets = faceNets.get(key) ?? [];
+      if (!nets.includes(net)) nets.push(net);
+      faceNets.set(key, nets);
+    }
     if (rec.route !== undefined) {
       const v = rec.route.trim().toLowerCase();
       if (v !== 'top' && v !== 'bottom') out.push({ severity: 'warning', code: 'bad-route', message: `${id}/route "${rec.route.trim()}" is not top or bottom; it is ignored` });
     }
-    if (rec.exit === undefined) continue;
-    const pins = (rec.pins ?? '').split(/[\s,]+/).filter(Boolean);
-    for (const e of exitPairs(rec.exit)) {
-      if (!pins.includes(e.pin)) out.push({ severity: 'warning', code: 'bad-exit-pin', message: `${id}/exit "${e.raw}": ${e.pin || 'no pin'} is not on the net; it is ignored` });
-      else if (!EXIT_HINTS.has(e.side)) out.push({ severity: 'warning', code: 'bad-exit-side', message: `${id}/exit "${e.raw}": "${e.side}" is not left, right, up or down; it is ignored` });
+    if (rec.exit !== undefined) {
+      const pins = (rec.pins ?? '').split(/[\s,]+/).filter(Boolean);
+      for (const e of exitPairs(rec.exit)) {
+        if (!pins.includes(e.pin)) out.push({ severity: 'warning', code: 'bad-exit-pin', message: `${id}/exit "${e.raw}": ${e.pin || 'no pin'} is not on the net; it is ignored` });
+        else if (!EXIT_HINTS.has(e.side)) out.push({ severity: 'warning', code: 'bad-exit-side', message: `${id}/exit "${e.raw}": "${e.side}" is not left, right, up or down; it is ignored` });
+      }
     }
+    if (rec.bus !== undefined) {
+      const range = /^([A-Za-z0-9][A-Za-z0-9_.-]*)\.([A-Za-z]{1,3}[1-9]\d{0,2})\.{2}([A-Za-z]{1,3}[1-9]\d{0,2})$/.exec(rec.bus.trim());
+      if (!range) out.push({ severity: 'warning', code: 'bad-bus-range', message: `${id}/bus "${rec.bus.trim()}": expected owner.A1..H1 or owner.A1..A4; it is ignored` });
+    }
+  }
+  for (const [key, nets] of faceNets) {
+    if (nets.length < 2) continue;
+    const colon = key.lastIndexOf(':');
+    const cell = key.slice(0, colon);
+    const face = key.slice(colon + 1);
+    const through = data.get(cell)?.through?.trim().toLowerCase() === 'yes';
+    if (!through) out.push({ severity: 'warning', code: 'face-net-conflict', message: `${cell} ${face} face names different nets: ${nets.join(', ')}; inspect the connection` });
   }
   return out;
 }
 
 const pairKey = (a: string, b: string) => (a < b ? `${a}\n${b}` : `${b}\n${a}`);
 
+function inBusRange(col: number, row: number, from: GridCell, to: GridCell): boolean {
+  const c1 = Math.min(from.col, to.col);
+  const c2 = Math.max(from.col, to.col);
+  const r1 = Math.min(from.row, to.row);
+  const r2 = Math.max(from.row, to.row);
+  return col >= c1 && col <= c2 && row >= r1 && row <= r2;
+}
+
+/** Expand bus ranges and cell-face references into the same pin anchors used by nets. */
+function expandedNetPins(doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data: DataFields, explicit: readonly string[]): string[] {
+  const nodes: OutlineNode[] = [];
+  walk(doc.nodes, (n) => nodes.push(n));
+  const out = [...explicit];
+  const seen = new Set(out);
+
+  for (const bus of readBuses(data)) {
+    const owner = nodes.find((n) => n.writtenId === bus.owner);
+    if (!owner) continue;
+    const pinout = nodePinout(owner);
+    if (!pinout) continue;
+    const box = layoutPinBox(pinout.model, pinBoxOptions(owner, pinout.model, data));
+    if (box.mode !== 'grid') continue;
+    for (const pin of box.pins) {
+      const col = Math.round((pin.x - PIN_GAP) / (pin.w + PIN_GAP)) + 1;
+      const row = Math.round((pin.y - PIN_GAP) / (PIN_CELL_H + PIN_GAP)) + 1;
+      if (!inBusRange(col, row, bus.from, bus.to)) continue;
+      const anchor = pinAnchor(bus.owner, pin.name);
+      if (!seen.has(anchor)) {
+        out.push(anchor);
+        seen.add(anchor);
+      }
+    }
+  }
+
+  for (let i = 0; i < out.length; i++) {
+    const token = out[i]!;
+    const face = token.endsWith('_');
+    const base = face ? token.slice(0, -1) : token;
+    const dot = base.lastIndexOf('.');
+    if (dot < 1) continue;
+    const owner = base.slice(0, dot);
+    const pinName = base.slice(dot + 1);
+    const node = nodes.find((n) => n.writtenId === owner);
+    if (!node) continue;
+    const pinout = nodePinout(node);
+    if (!pinout) continue;
+    const box = layoutPinBox(pinout.model, pinBoxOptions(node, pinout.model, data));
+    if (box.mode !== 'grid') continue;
+    const cell = parseCellAddress(pinName);
+    if (cell) {
+      for (const pin of box.pins) {
+        const col = Math.round((pin.x - PIN_GAP) / (pin.w + PIN_GAP)) + 1;
+        const row = Math.round((pin.y - PIN_GAP) / (PIN_CELL_H + PIN_GAP)) + 1;
+        if (col === cell.col && row === cell.row && pin.face === (face ? 'bottom' : pin.face ?? 'top')) {
+          out[i] = pinAnchor(owner, pin.name);
+          break;
+        }
+      }
+    }
+  }
+  return [...new Set(out)];
+}
+
 /**
  * Wires to draw: every net, then every pin jump whose two pins are not already
  * joined by a net. A jump takes the colour of a net that holds both of its pins.
  */
 export function pinWires(doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data: DataFields = readDataFields(doc)): PinWire[] {
-  const nets = readNets(data);
+  const nets = readNets(data).map((net) => ({ ...net, pins: expandedNetPins(doc, data, net.pins) }));
   const joined = new Set<string>();
   const netsOf = new Map<string, PinWire[]>();
   for (const net of nets) {
@@ -454,6 +571,30 @@ interface Routed {
   points: Pt[];
 }
 
+/** A thick stripboard-style band for each `net.<name>/bus` range. */
+export function pinBusBandsSvg(buses: readonly PinBus[], ports: ReadonlyMap<string, WirePort>): string {
+  if (!buses.length) return '';
+  const parts: string[] = [];
+  for (const bus of buses) {
+    const seen = new Set<string>();
+    for (const p of ports.values()) {
+      if (!p.anchor.startsWith(bus.owner + '.')) continue;
+      const col = Math.round((p.cell.x - p.grid.x - PIN_GAP) / (p.cell.w + PIN_GAP)) + 1;
+      const row = Math.round((p.cell.y - p.grid.y - PIN_GAP) / (PIN_CELL_H + PIN_GAP)) + 1;
+      if (!inBusRange(col, row, bus.from, bus.to)) continue;
+      const key = [Math.round(p.cell.x), Math.round(p.cell.y), Math.round(p.cell.w), Math.round(p.cell.h)].join(':');
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(
+        `<rect class="map-pin-bus" data-net="${escXml(bus.net)}" data-colour="${escXml(bus.colour)}"` +
+        ` x="${fmt(p.cell.x)}" y="${fmt(p.cell.y)}" width="${fmt(p.cell.w)}" height="${fmt(p.cell.h)}"` +
+        ` rx="${Math.min(4, p.cell.h / 3)}" style="fill:${wireStroke(bus.colour)}"/>`,
+      );
+    }
+  }
+  return parts.length ? '<g class="map-pin-buses" pointer-events="none">' + parts.join('') + '</g>' : '';
+}
+
 function samePill(a: Rect, b: Rect): boolean {
   return a.x === b.x && a.y === b.y;
 }
@@ -640,7 +781,8 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     if (!d) return;
     const halo = wire.colour === 'white' ? 'map-pin-wire-halo is-dark' : wire.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
     parts.push('<path class="' + halo + '" d="' + d + '"/>');
-    parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '" style="stroke:' + wireStroke(wire.colour) + '"/>');
+    const dash = wire.underside ? ' stroke-dasharray="7 5"' : '';
+    parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '"' + dash + ' style="stroke:' + wireStroke(wire.colour) + '"/>');
     if (wire.net) hits.push('<path class="map-pin-wire-hit" data-net="' + escXml(wire.net) + '" d="' + d + '"/>');
     const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
     if (!text) return;

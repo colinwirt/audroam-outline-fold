@@ -42,6 +42,11 @@ describe('cell addresses', () => {
     for (const bad of ['A0', 'A', '3', 'A-1', 'A01', 'ABCD1', 'n', 'ne', '']) expect(parseCellAddress(bad)).toBeNull();
   });
 
+  it('reads an underscore suffix as the underside face', () => {
+    expect(parseCellAddress('A2_')).toEqual({ col: 1, row: 2, face: 'bottom' });
+    expect(parseCellAddress('H1')).toEqual({ col: 8, row: 1 });
+  });
+
   it('writes the letters back for every column a grid can have', () => {
     expect([1, 2, 26, 27, 28, 52, 53, 702, 703, 999].map(columnLetters)).toEqual(['A', 'B', 'Z', 'AA', 'AB', 'AZ', 'BA', 'ZZ', 'AAA', 'ALK']);
     for (let c = 1; c <= 999; c++) expect(parseCellAddress(columnLetters(c) + '1')!.col).toBe(c);
@@ -200,9 +205,29 @@ describe('writing every pin with its cell', () => {
       expect(after.diagnostics).toEqual([]);
     }
   });
+
+  it('keeps an underside address suffix when a grid line is addressed', () => {
+    expect(addressPinoutLine('- H <p:gnd@A2_,p1@B2,vcc>', 2, 2)).toBe('- H <p:vcc@A1,gnd@A2_,p1@B2>');
+  });
 });
 
 describe('addresses in a note', () => {
+  it('records a through cell from data and preserves bad-value diagnostics', () => {
+    const doc = parse([
+      '- Header <p:a@A2,b@B2> <a:h1>',
+      '',
+      '--- data ---',
+      'h1/grid: 2x2',
+      'h1.A2/through: yes',
+      'h1.B2/through: maybe',
+      '---',
+      '',
+    ].join('\n'));
+    const box = nodePinBox(doc.nodes[0]!, doc)!;
+    expect(box.through.map((cell) => cellAddress(cell))).toEqual(['A2']);
+    expect(box.diagnostics.map((d) => d.code)).toContain('bad-through');
+  });
+
   it('the tag is written back as written and every pin still gets its id', () => {
     const text = ['- Carrier <p:a1@B1,a2,a3@A2> <a:car1>', '  - - <r:car1.a3>', '', '--- data ---', 'car1/grid: 2x2', '---', ''].join('\n');
     const doc = parse(text);

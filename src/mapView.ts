@@ -194,7 +194,8 @@ import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } f
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
-import { pinWires, pinWiresSvg, type WirePort } from './pinWires.js';
+import { pinBusBandsSvg, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
+import { readDataFields } from './dataBlock.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
 import { readNetRecords } from './netEdits.js';
@@ -1301,7 +1302,9 @@ function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
     const m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(g.getAttribute('transform') ?? '');
     return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
   }).filter((h): h is { x: number; y: number } => h !== null);
-  return pinWiresSvg(pinWires(doc), ports, pills, handles);
+  const wires = pinWiresSvg(pinWires(doc), ports, pills, handles);
+  const buses = pinBusBandsSvg(readBuses(readDataFields(doc)), ports);
+  return buses + wires;
 }
 
 

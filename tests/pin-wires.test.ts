@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
-import { pinColours, pinJumps, pinWires, pinWiresSvg, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
+import { pinColours, pinJumps, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
 import { nodePinBox, pinAnchors, pinBoxSvg } from '../src/pinout.js';
 
@@ -69,6 +69,61 @@ describe('pin wires', () => {
     expect(wireStroke('blue')).toBe('#3b82f6');
     expect(wireStroke('#123456')).toBe('#123456');
     expect(wireStroke('teal')).toBe('var(--connector)');
+  });
+});
+
+const BUS_RIG = [
+  '- Bus rig',
+  '  - Strip <p:gnd@A1,gnd2@A2,vcc@H1,tx@D1> <a:5bus1>',
+  '  - Module <p:gnd@A2_,hv@C3> <a:fmod1>',
+  '',
+  '--- data ---',
+  '5bus1/grid: 8x4',
+  'net.gnd/colour: black',
+  'net.gnd/bus: 5bus1.A1..H1',
+  'net.gnd/pins: fmod1.hv',
+  'net.n1/colour: red',
+  'net.n1/pins: 5bus1.A2_ fmod1.gnd',
+  '---',
+  '',
+].join('\n');
+
+describe('bus nets and grid faces', () => {
+  it('reads bus ranges and expands every pin in their row or column', () => {
+    const doc = parse(BUS_RIG);
+    const data = readDataFields(doc);
+    expect(readBuses(data)).toEqual([
+      { net: 'gnd', colour: 'black', owner: '5bus1', from: { col: 1, row: 1 }, to: { col: 8, row: 1 }, range: '5bus1.A1..H1' },
+    ]);
+    const gnd = pinWires(doc).find((wire) => wire.net === 'gnd')!;
+    expect(gnd.pins).toContain('5bus1.gnd');
+    expect(gnd.pins).toContain('5bus1.vcc');
+    expect(gnd.pins).not.toContain('5bus1.gnd2');
+  });
+
+  it('resolves a cell-face pin reference and marks it for dashed underside wiring', () => {
+    const doc = parse(BUS_RIG);
+    const data = readDataFields(doc);
+    const wire = pinWires(doc, data).find((w) => w.net === 'n1')!;
+    expect(wire.pins).toContain('fmod1.gnd');
+    expect(wire.underside).toBe(true);
+  });
+
+  it('warns for invalid bus ranges and conflicting nets on one face', () => {
+    const doc = parse([
+      '- H <p:a@A1,b@A2> <a:h1>',
+      '',
+      '--- data ---',
+      'h1/grid: 2x2',
+      'net.one/pins: h1.A1',
+      'net.two/pins: h1.A1',
+      'net.bad/bus: h1.A1..',
+      '---',
+      '',
+    ].join('\n'));
+    const codes = pinWireDiagnostics(readDataFields(doc)).map((d) => d.code);
+    expect(codes).toContain('face-net-conflict');
+    expect(codes).toContain('bad-bus-range');
   });
 });
 

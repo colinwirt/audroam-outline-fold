@@ -74,4 +74,23 @@ describe('wires on the Map for boards nested as a chain', () => {
     walk(doc().nodes);
     expect(collapsed.every((c) => !c)).toBe(true);
   });
+
+  it('draws a bus band and marks a grid underneath wire as dashed', () => {
+    const text = [
+      '- Bus rig',
+      '  - Strip <p:gnd@A1,vcc@H1> <a:5bus1>',
+      '  - Module <p:gnd@A2_> <a:mod1>',
+      '',
+      '--- data ---',
+      '5bus1/grid: 8x1',
+      'net.gnd/colour: black',
+      'net.gnd/bus: 5bus1.A1..H1',
+      'net.gnd/pins: 5bus1.A1_ mod1.gnd',
+      '---',
+      '',
+    ].join('\n');
+    const { host } = mount(text);
+    expect(host.querySelectorAll('.map-pin-bus')).not.toHaveLength(0);
+    expect(host.querySelector('.map-pin-wire')?.getAttribute('stroke-dasharray')).toBe('7 5');
+  });
 });

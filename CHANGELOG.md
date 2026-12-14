@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.23 — 2026-12-14
+
+Bus nets and cell faces: a net can claim a strip of grid cells, `_` can name a cell's underside face, and through-cells can be marked.
+
+Pinout and cell faces
+
+- A cell address may now carry `_` to name the underside face (`A2_`). The address parser keeps that face and `addressPinoutLine` preserves it when it rewrites addressed pin lists.
+- A grid pin that came from an underside cell carries that face in its placed metadata and its Map DOM attributes.
+- `owner.A2/through: yes` is read from the data block for grid parts. Through-cells are exposed on the pin box model and draw as an overlay on the Map. Values other than `yes`, or non-cell keys, report warnings.
+
+Bus nets
+
+- `net.<name>/bus: owner.A1..H1` (or a column run such as `A1..A4`) is parsed and exposed by `readBuses`.
+- Bus ranges expand into pin anchors by grid cell membership, so any pin in a claimed cell joins that net.
+- The Map draws a thick bus band across the claimed cells in the net colour.
+- Bus syntax errors report `bad-bus-range`.
+
+Wiring and warnings
+
+- A net that names any `_` face token is marked as underside and draws dashed (`stroke-dasharray="7 5"`).
+- A cell-face token such as `owner.A2_` is resolved to the matching pin anchor in that cell/face when possible.
+- If two nets claim the same cell face and that cell is not marked `through: yes`, diagnostics include `face-net-conflict`.
+
 ## 0.7.22 — 2026-12-14
 
 Strict routes pass the parts in their way by the nearest gap, wires in a gap are ordered so they cross less, and a pin can be told which side to leave by.
