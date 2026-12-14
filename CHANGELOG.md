@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.7.22 — 2026-12-14
+
+Strict routes pass the parts in their way by the nearest gap, wires in a gap are ordered so they cross less, and a pin can be told which side to leave by.
+
+Wires
+
+- `net.<name>/route: top` or `bottom` now names the side the wire passes whatever is in its way. A column-skipping wire runs in the first gap past the boards between its ends, not under the outermost board of the span. A pin that faces the column gap leaves sideways into it; a pin that cannot, such as one on the far column, goes round its own part on the route side. When both ends face the gap, both still leave the way the route names.
+- Wires that share a column gap now take their places across it by where they end: a wire that comes back to its own column stays next to that column, then wires that climb, the one ending highest first, then wires that fall, the one ending lowest first. A wire passing over or under boards counts as ending at the top or the bottom. Runs over or under one board that leave for opposite gaps take separate lanes where they would overlap.
+- This changes the paths of nets with no route as well. Wires in a shared gap or over a shared board can sit in a different place, and fewer cross: on invented notes the crossings between wires fell from 54 to 33 (ESP bench), 34 to 10 (stripboard) and 26 to 12 (sensor bench). Every net, routed or not, can move.
+- A wire's label now goes on a stretch of its own wire where it covers no other net's wire, pin drop, label, pill or fold handle. When no clean place exists it takes the place that crosses fewest wires, and a second label for a net that already has one is left out rather than put over another wire. Labels on notes with no route can move for the same reason.
+- `net.<name>/exit: <owner.pin> left|right|up|down, <owner.pin> …` sends a pin out of that side of its cell. `up` and `down` pass over or under its own part. A side toward the wire's gap leaves straight out, stepping into the gap beside the cell in an inner grid column. A side away from it leaves the cell that way and goes round its part, by the net's route or else the nearer of top and bottom. A wire between two pins of one column that both leave left runs down the gap on the left of that column. Other pins of the net follow the route.
+- A pin on an `exit` line that is not on the net gives the warning `bad-exit-pin`, and a side other than left, right, up or down gives `bad-exit-side`. Both are ignored. `pinWireDiagnostics` reports them with `bad-route`. `PinWire` has an optional `exits` map, and `ExitHint` is exported.
+- Without an `exit` line, wires are drawn as they are in the rest of this release.
+
+Examples
+
+- The How to map example describes the new route rule in place of the 0.7.21 one and shows an `exit` line.
+
 ## 0.7.21 — 2026-12-14
 
 Grid pins can be placed in a named cell, so a large board no longer needs a run of `-` blanks to reach one cell. Every fold on the Map is a change to `node.collapsed`, written into the note the same way in both directions.
