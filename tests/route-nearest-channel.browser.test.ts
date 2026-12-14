@@ -106,3 +106,32 @@ describe('lanes and labels keep off other nets (invented sensor bench)', () => {
     }
   }
 });
+
+describe('exit hint on the bench: net.5v/exit sends hv out of the left of the shifter', () => {
+  for (const light of [false, true]) {
+    it('the 5v wire leaves hv to the left and never crosses the low-side column' + (light ? ' (light)' : ''), async () => {
+      current = await openMap(sensorBenchNote('bottom', { extra: ['net.5v/exit: ls.hv left'] }), { width: 1400, height: 900, light });
+      const page = current.page;
+      const ls = await pillRect(page, 'Level shifter');
+      const pts = await wirePoints(page, '5v');
+      const hv = pts.at(-1)!;
+      expect(pts.at(-2)!.x).toBeLessThan(hv.x);
+      expect(Math.abs(pts.at(-2)!.y - hv.y)).toBeLessThan(0.5);
+      const lv = await page.evaluate(() => {
+        const layer = document.querySelector('.map-pin-wires') as SVGGraphicsElement;
+        const m = layer.getScreenCTM()!.inverse();
+        return [...document.querySelectorAll('.map-pin[data-pin-anchor^="ls.lv"] .map-pin-cell, .map-pin[data-pin-anchor="ls.lgnd"] .map-pin-cell')].map((c) => {
+          const b = c.getBoundingClientRect();
+          const p = new DOMPoint(b.left, b.top).matrixTransform(m);
+          const q = new DOMPoint(b.right, b.bottom).matrixTransform(m);
+          return { x: p.x, y: p.y, w: q.x - p.x, h: q.y - p.y };
+        });
+      });
+      expect(lv.length).toBe(7);
+      const across = (await sampled(page, '5v')).filter((p) => lv.some((c) => p.x > c.x && p.x < c.x + c.w && p.y > c.y && p.y < c.y + c.h));
+      expect(across).toEqual([]);
+      expect(Math.max(...(await sampled(page, '5v')).filter((p) => p.y > ls.y).map((p) => p.x))).toBeLessThanOrEqual(hv.x + 0.5);
+      expect(current.errors).toEqual([]);
+    }, 60_000);
+  }
+});

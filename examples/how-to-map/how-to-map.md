@@ -36,7 +36,8 @@
       - net.gnd/colour: black sets the wire colour
       - net.gnd/pins: usb1.gnd sens1.gnd hdr1.gnd lists the pins
       - net.gnd/route: top or bottom is optional; Auto is the default
-      - With top, every pin of the net leaves over the top of its part, and with bottom under the bottom
+      - With top the wire passes the parts in its way over the top, and with bottom under them; a pin facing the gap leaves sideways
+      - net.gnd/exit: hdr1.gnd left sends one pin out of that side of its cell, as left, right, up or down
       - A pin in the middle of a grid runs up or down the gaps between the cells
     - On the Map
       - Wires opens the list of nets; pick one to select it
