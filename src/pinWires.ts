@@ -417,6 +417,32 @@ function runsThroughGaps(ends: readonly { i: number; side: 'a' | 'b'; port: Wire
 }
 
 /**
+ * Order of two wires across a column gap, left to right, so their runs cross as little
+ * as they can. A wire that comes back to the column it left takes the left side, the
+ * shorter inside the longer. Then the wires that climb to the right, the one that ends
+ * highest first, and last the ones that fall, the one that ends lowest first. A wire
+ * passing over or under boards counts as ending at the top or the bottom.
+ */
+function channelOrder(segments: readonly Segment[], leads: readonly { a: Pt[]; b: Pt[] }[], sideOf: readonly (BypassSide | null)[], g: number, p: number, q: number): number {
+  const ends = (i: number): { back: boolean; from: number; to: number } => {
+    const s = segments[i]!;
+    const ya = leads[i]!.a.at(-1)!.y;
+    const yb = leads[i]!.b.at(-1)!.y;
+    if (s.colA === s.colB) return { back: true, from: ya, to: yb };
+    const pass = sideOf[i] === 'top' ? -Infinity : sideOf[i] === 'bottom' ? Infinity : null;
+    if (pass === null) return { back: false, from: ya, to: yb };
+    return g === s.colA ? { back: false, from: ya, to: pass } : { back: false, from: pass, to: yb };
+  };
+  const rank = (e: ReturnType<typeof ends>) => (e.back ? 0 : e.to < e.from ? 1 : 2);
+  const a = ends(p);
+  const b = ends(q);
+  if (rank(a) !== rank(b)) return rank(a) - rank(b);
+  if (a.back) return Math.abs(a.to - a.from) - Math.abs(b.to - b.from) || p - q;
+  if (rank(a) === 1) return a.to - b.to || b.from - a.from || p - q;
+  return b.to - a.to || b.from - a.from || p - q;
+}
+
+/**
  * SVG for the wires whose pins are on drawn pin boxes. Boards are grouped into
  * columns by their left edge. A wire between two columns leaves its pin for the
  * gap beside the board, runs down its own channel in the gap and enters the other
@@ -464,16 +490,31 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
       laneOf.set(e.i + e.side, outward);
     });
   }
+  // Runs over or under one pill that leave for opposite gaps share lanes only when they cannot meet.
+  for (const [key, left] of groups) {
+    const [x, y, kind, facing] = key.split(':');
+    if (facing !== 'l') continue;
+    const right = groups.get([x, y, kind, 'r'].join(':'));
+    if (!right) continue;
+    if (Math.min(...right.map(sortX)) >= Math.max(...left.map(sortX))) continue;
+    for (const e of right) laneOf.set(e.i + e.side, laneOf.get(e.i + e.side)! + left.length);
+  }
   const leads = segments.map((s, i) => ({
     a: lead(s.a, 'r', laneOf.get(i + 'a') ?? 0, routes[i]![0], vxOf.get(i + 'a')),
     b: lead(s.b, s.colA === s.colB ? 'r' : 'l', laneOf.get(i + 'b') ?? 0, routes[i]![1], vxOf.get(i + 'b')),
   }));
 
+  const sideOf = segments.map((s, i) => {
+    if (s.colB <= s.colA + 1) return null;
+    const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
+    return bypassSide(s, leads[i]!.a.at(-1)!.y, leads[i]!.b.at(-1)!.y, [...between, s.a.pill, s.b.pill]);
+  });
   const laneIn = new Map<number, number[]>();
   segments.forEach((s, i) => {
     const gaps = s.colA === s.colB ? [s.colA] : [s.colA, s.colB - 1];
     for (const g of new Set(gaps)) laneIn.set(g, [...(laneIn.get(g) ?? []), i]);
   });
+  for (const [g, list] of laneIn) list.sort((p, q) => channelOrder(segments, leads, sideOf, g, p, q));
   const channelX = (g: number, i: number) => {
     const list = laneIn.get(g)!;
     return gapCentre(g) + (list.indexOf(i) - (list.length - 1) / 2) * LANE;

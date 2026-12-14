@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Page } from '@playwright/test';
 import { openMap, type MapPage } from './helpers/mapPage.js';
-import { SENSOR_NETS, sensorBenchNote } from './fixtures/sensor-bench-note.js';
+import { sensorBenchNote, sensorNets } from './fixtures/sensor-bench-note.js';
 
 let current: MapPage | null = null;
 afterEach(async () => { await current?.close(); current = null; });
@@ -70,23 +70,39 @@ describe('route bottom under the module (invented sensor bench)', () => {
   }
 });
 
-describe('wire labels keep off other nets (invented sensor bench)', () => {
-  for (const route of ['bottom', 'top', 'auto'] as const) {
-    it('no label covers another net\'s wire or pin drop (sda ' + route + ')', async () => {
-      current = await openMap(sensorBenchNote(route), { width: 1400, height: 900 });
-      const page = current.page;
-      const tags = await labels(page);
-      expect(tags.some((t) => t.text === 'green sda')).toBe(true);
-      const hits: string[] = [];
-      for (const t of tags) {
-        for (const n of SENSOR_NETS) {
-          if (t.text === n.colour + ' ' + n.name) continue;
-          const r = t.box;
-          if ((await sampled(page, n.name)).some((p) => p.x > r.x + 0.5 && p.x < r.x + r.w - 0.5 && p.y > r.y + 0.5 && p.y < r.y + r.h - 0.5)) hits.push(t.text + ' on ' + n.name);
+describe('lanes and labels keep off other nets (invented sensor bench)', () => {
+  for (const climb of [false, true]) {
+    for (const route of ['bottom', 'top', 'auto'] as const) {
+      const name = 'sda ' + route + (climb ? ', with a second wire climbing the same gap' : '');
+      it('no two nets share a stretch of wire and no label covers another net\'s wire or pin drop (' + name + ')', async () => {
+        current = await openMap(sensorBenchNote(route, { climb }), { width: 1400, height: 900 });
+        const page = current.page;
+        const nets = sensorNets({ climb });
+        const tags = await labels(page);
+        expect(tags.some((t) => t.text === 'green sda')).toBe(true);
+        const drawn = new Map<string, Pt[]>();
+        for (const n of nets) drawn.set(n.name, await sampled(page, n.name));
+        const hits: string[] = [];
+        for (const t of tags) {
+          for (const n of nets) {
+            if (t.text === n.colour + ' ' + n.name) continue;
+            const r = t.box;
+            if (drawn.get(n.name)!.some((p) => p.x > r.x + 0.5 && p.x < r.x + r.w - 0.5 && p.y > r.y + 0.5 && p.y < r.y + r.h - 0.5)) hits.push(t.text + ' on ' + n.name);
+          }
         }
-      }
-      expect([...new Set(hits)]).toEqual([]);
-      expect(current.errors).toEqual([]);
-    }, 60_000);
+        expect([...new Set(hits)]).toEqual([]);
+        const shared: string[] = [];
+        const key = (p: Pt) => Math.round(p.x * 2) / 2 + ',' + Math.round(p.y * 2) / 2;
+        for (let i = 0; i < nets.length; i++) {
+          for (let j = i + 1; j < nets.length; j++) {
+            const other = new Set(drawn.get(nets[j]!.name)!.map(key));
+            const n = new Set(drawn.get(nets[i]!.name)!.map(key).filter((k) => other.has(k))).size;
+            if (n > 4) shared.push(nets[i]!.name + '/' + nets[j]!.name);
+          }
+        }
+        expect(shared).toEqual([]);
+        expect(current.errors).toEqual([]);
+      }, 60_000);
+    }
   }
 });

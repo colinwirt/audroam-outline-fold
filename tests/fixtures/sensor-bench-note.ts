@@ -24,8 +24,23 @@ export const SENSOR_NETS: BenchNet[] = [
   { name: 'sda', colour: 'green', pins: ['ls.lv1', 'wm.io4'] },
 ];
 
+/** A blue interrupt line from the shifter's top low-side pin that climbs the same gap as sda. */
+export const CLIMB_NET: BenchNet = { name: 'int', colour: 'blue', pins: ['ls.lvx', 'wm.io2'] };
+
+export interface BenchOptions {
+  /** Add the interrupt line that climbs the gap beside sda. */
+  climb?: boolean;
+  /** Extra data lines, such as exit hints. */
+  extra?: string[];
+}
+
+/** The nets the bench is drawn with for these options. */
+export function sensorNets(o: BenchOptions = {}): BenchNet[] {
+  return o.climb ? [...SENSOR_NETS, CLIMB_NET] : SENSOR_NETS;
+}
+
 /** The bench with sda routed as given, or with no route line for 'auto'. */
-export function sensorBenchNote(route: 'top' | 'bottom' | 'auto' = 'bottom'): string {
+export function sensorBenchNote(route: 'top' | 'bottom' | 'auto' = 'bottom', o: BenchOptions = {}): string {
   return [
     '- Sensor bench <id:sb>',
     '  - AMS1117 <p:vin@w,gnd@s,vout@e> <id:reg>',
@@ -35,8 +50,9 @@ export function sensorBenchNote(route: 'top' | 'bottom' | 'auto' = 'bottom'): st
     '--- data ---',
     'ls/grid: 2x7',
     'wm/grid: 4x7',
-    ...SENSOR_NETS.flatMap((n) => ['net.' + n.name + '/colour: ' + n.colour, 'net.' + n.name + '/pins: ' + n.pins.join(' ')]),
+    ...sensorNets(o).flatMap((n) => ['net.' + n.name + '/colour: ' + n.colour, 'net.' + n.name + '/pins: ' + n.pins.join(' ')]),
     ...(route === 'auto' ? [] : ['net.sda/route: ' + route]),
+    ...(o.extra ?? []),
     '---',
     '',
   ].join('\n');

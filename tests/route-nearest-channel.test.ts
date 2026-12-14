@@ -124,3 +124,57 @@ describe('wire labels keep off other nets', () => {
     });
   }
 });
+
+/** Crossings between the long straight runs of two wires. */
+function crossingsBetween(p: Pt[], q: Pt[]): number {
+  const runs = (pts: Pt[]) => pts.slice(1).map((b, i) => [pts[i]!, b] as const).filter(([a, b]) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y) > 6);
+  let n = 0;
+  for (const [a, b] of runs(p)) {
+    for (const [c, d] of runs(q)) {
+      const h = Math.abs(a.y - b.y) < 0.01 ? [a, b] : Math.abs(c.y - d.y) < 0.01 ? [c, d] : null;
+      const v = h === null ? null : h[0] === a ? [c, d] : [a, b];
+      if (!h || !v || Math.abs(v[0]!.x - v[1]!.x) > 0.01) continue;
+      const y = h[0]!.y;
+      const x = v[0]!.x;
+      if (x > Math.min(h[0]!.x, h[1]!.x) && x < Math.max(h[0]!.x, h[1]!.x) && y > Math.min(v[0]!.y, v[1]!.y) && y < Math.max(v[0]!.y, v[1]!.y)) n++;
+    }
+  }
+  return n;
+}
+
+describe('wires that share a column gap or the lanes over a board', () => {
+  const edge = (anchor: string, x: number, y: number, side: WirePort['side'], pill: Rect): WirePort => ({
+    anchor, x, y, side, cell: { x: x - 20, y: y - 8, w: 40, h: 16 }, grid: pill, pill,
+  });
+
+  it('two wires climbing one gap take their places across it so they do not cross', () => {
+    const A: Rect = { x: 0, y: 200, w: 100, h: 120 };
+    const B: Rect = { x: 300, y: 40, w: 100, h: 120 };
+    const ps = new Map<string, WirePort>([
+      ['a.lo', edge('a.lo', 100, 300, 'e', A)],
+      ['a.hi', edge('a.hi', 100, 280, 'e', A)],
+      ['b.hi', edge('b.hi', 300, 80, 'w', B)],
+      ['b.lo', edge('b.lo', 300, 100, 'w', B)],
+    ]);
+    const svg = pinWiresSvg([net('one', 'green', ['a.lo', 'b.lo']), net('two', 'yellow', ['a.hi', 'b.hi'])], ps, [A, B]);
+    expect(crossingsBetween(points(svg, 'one'), points(svg, 'two'))).toBe(0);
+  });
+
+  it('runs over one board that leave for opposite gaps take different lanes where they overlap', () => {
+    const W: Rect = { x: 0, y: 40, w: 100, h: 60 };
+    const M: Rect = { x: 300, y: 40, w: 200, h: 80 };
+    const MG: Rect = { x: 310, y: 60, w: 180, h: 44 };
+    const E: Rect = { x: 700, y: 40, w: 100, h: 60 };
+    const ps = new Map<string, WirePort>([
+      ['w.i', edge('w.i', 100, 70, 'e', W)],
+      ['e.i', edge('e.i', 700, 70, 'w', E)],
+      ['m.p', gridPort('m.p', M, MG, { x: 320, y: 64, w: 40, h: 16 })],
+      ['m.q', gridPort('m.q', M, MG, { x: 440, y: 64, w: 40, h: 16 })],
+      ['m.r', gridPort('m.r', M, MG, { x: 320, y: 84, w: 40, h: 16 })],
+    ]);
+    const svg = pinWiresSvg([net('east', 'red', ['m.p', 'e.i']), net('west', 'blue', ['w.i', 'm.q'])], ps, [W, M, E]);
+    const top = (name: string) => points(svg, name).filter((p) => p.y < M.y).map((p) => p.y);
+    expect(Math.min(...top('east'))).not.toBe(Math.min(...top('west')));
+    expect(crossingsBetween(points(svg, 'east'), points(svg, 'west'))).toBeLessThanOrEqual(1);
+  });
+});
