@@ -194,7 +194,7 @@ import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } f
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
-import { pinBusBandsSvg, pinWarningsFor, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
+import { pinBusBandsSvg, pinWarningsFor, pinWireRoom, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
 import { readDataFields } from './dataBlock.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
@@ -1273,11 +1273,7 @@ function pinPortsMarkup(box: PinBoxLayout, owner: string, bx: number, by: number
   return `<g class="map-pin-ports" data-ports='${data}'/>`;
 }
 
-/** Column gap that leaves room for wire channels between boards. */
-const WIRE_GAP_X = 150;
-function packGapX(doc: OutlineFoldDoc): number | undefined {
-  return pinWires(doc).length ? WIRE_GAP_X : undefined;
-}
+
 
 function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
   const groups = [...svg.querySelectorAll<SVGGElement>('.map-pin-ports')];
@@ -1599,6 +1595,17 @@ export function autoPackPositions(
 
   const positions: Record<string, MapPoint> = {};
   const paintedSize = new Map<string, { w: number; h: number }>();
+  const bandOf = new Map<string, { top: number; bottom: number }>();
+  let useGap = gapX;
+  let wireLeft = 0;
+  let wireRight = 0;
+  interface PackedPin {
+    key: string;
+    id?: string | null;
+    pinBox: PinBoxLayout | null;
+    pill: { x: number; y: number; w: number; h: number };
+  }
+  let frames: PackedPin[] = [];
 
   // How far a visible cloud outline sticks out past this subtree's pills.
   function cloudOutset(n: OutlineNode, depth: number): number {
@@ -1626,7 +1633,16 @@ export function autoPackPositions(
     const label = nodeIconLabel(n, code ? shown : captionWithoutLinks(shown));
     const painted = pillSize(label, nodePillOpts(n, nodeLayout, defaults, key, doc, code));
     paintedSize.set(key, { w: painted.w, h: painted.h });
+    const band = bandOf.get(key) ?? { top: 0, bottom: 0 };
     const x = groupLeft + painted.w / 2;
+    const place = (y: number) => {
+      frames.push({
+        key,
+        id: n.writtenId,
+        pinBox: painted.pinBox ?? null,
+        pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
+      });
+    };
     // A blank `- ` line is not drawn on the Map until it has content (0.6.6).
     const kids =
       hasKids(n) && !(isNodeCollapsed(n.sessionKey))
@@ -1634,14 +1650,18 @@ export function autoPackPositions(
         : [];
 
     if (kids.length === 0) {
-      positions[key] = { x, y: top + painted.h / 2, w: n.layout?.w };
-      return painted.h;
+      const y = top + band.top + painted.h / 2;
+      positions[key] = { x, y, w: n.layout?.w };
+      place(y);
+      return band.top + painted.h + band.bottom;
     }
 
-    const childGroupLeft = groupLeft + painted.w + gapX;
+    const childGroupLeft = groupLeft + painted.w + useGap;
     const childDepth = n.cloud ? depth + 1 : depth;
-    let y = top;
+    const innerTop = top + band.top;
+    let y = innerTop;
     const seen = new Set(Object.keys(positions));
+    const seenFrames = frames.length;
     for (let i = 0; i < kids.length; i++) {
       const ch = layoutSubtree(kids[i]!, childGroupLeft, y, childDepth);
       y += ch;
@@ -1652,30 +1672,73 @@ export function autoPackPositions(
         y += stackGap(kids[i]!, kids[i + 1]!, childDepth, base);
       }
     }
-    const stackH = y - top;
+    const stackH = y - innerTop;
     // A pill taller than its child stack used to stay centred on the stack
     // and spill upward into the sibling above. Shift the stack down so the
-    // pill starts at `top` and the children stay centred on the pill.
+    // pill starts at `innerTop` and the children stay centred on the pill.
     const shift = painted.h > stackH ? (painted.h - stackH) / 2 : 0;
     if (shift !== 0) {
       for (const k of Object.keys(positions)) {
         if (!seen.has(k)) positions[k]!.y += shift;
       }
+      for (let i = seenFrames; i < frames.length; i++) frames[i]!.pill.y += shift;
     }
-    positions[key] = { x, y: top + shift + stackH / 2, w: n.layout?.w };
-    return Math.max(stackH, painted.h);
+    const py = innerTop + shift + stackH / 2;
+    positions[key] = { x, y: py, w: n.layout?.w };
+    place(py);
+    return band.top + Math.max(stackH, painted.h) + band.bottom;
   }
 
-  let top = margin;
   const roots = doc.nodes || [];
   const drawn = roots.filter((r) => !isBlankNode(r));
   const edge = drawn.reduce((m, r) => Math.max(m, cloudOutset(r, 0)), 0);
-  const origin = Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin);
-  top = origin;
-  for (let i = 0; i < drawn.length; i++) {
-    const h = layoutSubtree(drawn[i]!, origin, top, 0);
-    top += h;
-    if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
+  const packAt = (left: number) => {
+    for (const k of Object.keys(positions)) delete positions[k];
+    paintedSize.clear();
+    frames = [];
+    const originY = Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin);
+    let top = originY;
+    for (let i = 0; i < drawn.length; i++) {
+      const h = layoutSubtree(drawn[i]!, left, top, 0);
+      top += h;
+      if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
+    }
+  };
+  const columnLeft = () => Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin, wireLeft ? wireLeft + margin : 0);
+  packAt(columnLeft());
+  if (frames.some((f) => f.pinBox && f.id)) {
+    const ports = new Map<string, WirePort>();
+    const pills: { x: number; y: number; w: number; h: number }[] = [];
+    for (const f of frames) {
+      if (!f.pinBox || !f.id) continue;
+      pills.push(f.pill);
+      const bx = f.pill.x + (f.pill.w - f.pinBox.w) / 2;
+      const by = f.pill.y + f.pill.h - f.pinBox.h - PIN_BOX_PAD;
+      for (const p of f.pinBox.pins) {
+        const anchor = `${f.id}.${p.name}`;
+        if (ports.has(anchor)) continue;
+        ports.set(anchor, {
+          anchor,
+          x: bx + p.port.x,
+          y: by + p.port.y,
+          side: p.side,
+          cell: { x: bx + p.x, y: by + p.y, w: p.w, h: p.h },
+          grid: { x: bx, y: by, w: f.pinBox.w, h: f.pinBox.h },
+          pill: f.pill,
+        });
+      }
+    }
+    const room = pinWireRoom(pinWires(doc), ports, pills);
+    for (const f of frames) {
+      const hit = room.around.find((a) => a.x === f.pill.x && a.y === f.pill.y && a.w === f.pill.w && a.h === f.pill.h);
+      if (hit && (hit.top || hit.bottom)) bandOf.set(f.key, { top: hit.top, bottom: hit.bottom });
+    }
+    const need = room.columnGap.reduce((m, g) => Math.max(m, g), 0);
+    const grew = need > useGap || room.outerLeft > wireLeft || room.outerRight > wireRight || bandOf.size > 0;
+    if (need > useGap) useGap = need;
+    wireLeft = room.outerLeft;
+    wireRight = room.outerRight;
+    if (grew) packAt(columnLeft());
   }
 
   let maxX = margin;
@@ -1685,8 +1748,9 @@ export function autoPackPositions(
     if (!pos) continue;
     const size = paintedSize.get(keyOf(n));
     if (!size) continue;
-    maxX = Math.max(maxX, pos.x + size.w / 2);
-    maxY = Math.max(maxY, pos.y + size.h / 2);
+    const band = bandOf.get(keyOf(n));
+    maxX = Math.max(maxX, pos.x + size.w / 2 + wireRight);
+    maxY = Math.max(maxY, pos.y + size.h / 2 + (band?.bottom ?? 0));
   }
 
   const hullAir = edge > 0 ? Math.max(0, edge + CLOUD_OUTER - margin) : 0;
@@ -5428,7 +5492,6 @@ export function createMapView(
         };
         (d.nodes || []).forEach(stamp);
         return autoPackPositions(d, {
-          gapX: packGapX(d),
           isNodeCollapsed: (id) => isCollapsed(d, id),
           wrapCh: autoCh(),
           fontSize: resolveFontPx(undefined, getLayout().fontSize, getDoc().frontmatter?.fontSize),
@@ -5591,7 +5654,6 @@ export function createMapView(
       // Preserve wrapCh/maxLines nudges across recompute
       const prior = layout.nodes;
       const packed = autoPackPositions(doc, {
-        gapX: packGapX(doc),
         isNodeCollapsed: (id) => isCollapsed(doc, id),
         nodeLayout: prior,
         wrapCh: autoCh(),
@@ -7795,6 +7857,7 @@ export function createMapView(
       if (e.isPrimary) {
         swallow = null;
         ignoreNextFoldClick = false;
+        delete host.dataset.mapGesture;
       }
       // A mouse press ends the touch click guard (as in bindTap).
       if ((e.pointerType || 'mouse') === 'mouse') nodeTouchTapAt = -Infinity;
@@ -8181,7 +8244,10 @@ export function createMapView(
       }
       const panned = wasPan && !clickPan;
       // The swallow follows the gesture to where the finger lifted.
-      if (panned || wasPinch) swallow = armSwallow(performance.now(), e.clientX, e.clientY);
+      if (panned || wasPinch) {
+        swallow = armSwallow(performance.now(), e.clientX, e.clientY);
+        host.dataset.mapGesture = 'pan';
+      }
       const lift = afterLift(mode, ds.length, singlePanLocked);
       mode = lift.mode;
       singlePanLocked = lift.singlePanLocked;
@@ -8351,6 +8417,21 @@ export function createMapView(
     host.addEventListener('contextmenu', (e) => {
       if (!isActive()) return;
       const t = e.target as Element | null;
+      const pinEl = t?.closest?.('.map-pin[data-pin-anchor]');
+      if (pinEl && netUi) {
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        closeLevelMenu(false);
+        closeNodeMenu(false);
+        netUi.openPin(pinEl.getAttribute('data-pin-anchor')!, e.clientX, e.clientY);
+        return;
+      }
+      if (t?.closest?.('.of-pin-menu')) {
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       // 0.2.44: the width corner's alternate menu. Mouse right-click opens it;
       // a touch / pen long-press opens it through the corner hold, so the
       // platform menu is only swallowed.

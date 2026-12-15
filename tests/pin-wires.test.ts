@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
 import { pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
-import { nodePinBox, pinAnchors, pinBoxSvg } from '../src/pinout.js';
+import { nodePinBox, pinAnchors, pinBoxSvg, pinFaceBody, setPinFace } from '../src/pinout.js';
+import { retargetPinAnchor, setDataField } from '../src/netEdits.js';
 
 const RIG = [
   '- Rig',
@@ -58,11 +59,16 @@ describe('pin wires', () => {
     const lamp = doc.nodes[0]!.children![1]!;
     const box = nodePinBox(lamp, doc)!;
     expect(box.pins.find((p) => p.name === 'a')!.colour).toBe('red');
-    expect(pinBoxSvg(box, 0, 0, { owner: 'lamp1' })).toContain('>a red<');
+    const lampSvg = pinBoxSvg(box, 0, 0, { owner: 'lamp1' });
+    expect(lampSvg).toContain('>a<');
+    expect(lampSvg).toContain('class="map-pin-colour"');
+    expect(lampSvg).toContain('>red<');
     const sensor = doc.nodes[0]!.children![2]!;
     const sbox = nodePinBox(sensor, doc)!;
     expect(sbox.blanks).toHaveLength(1);
-    expect(pinBoxSvg(sbox, 0, 0, { owner: 'sen1' })).toContain('>gnd black<');
+    const sensorSvg = pinBoxSvg(sbox, 0, 0, { owner: 'sen1' });
+    expect(sensorSvg).toContain('>gnd<');
+    expect(sensorSvg).toContain('>black<');
   });
 
   it('maps colour names to strokes and keeps unknown names as the connector colour', () => {
@@ -246,5 +252,43 @@ describe('wire routing', () => {
     expect(roundedPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }])).toBe('M 0 0 L 20 0');
     const d = roundedPath([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }]);
     expect(d).toBe('M 0 0 L 35 0 Q 40 0 40 5 L 40 40');
+  });
+});
+
+describe('pin outlet, bus and colour name', () => {
+  const note = [
+    '- Board',
+    '  - Strip <p:gnd@A1,tx@A2> <a:brd>',
+    '',
+    '--- data ---',
+    'brd/grid: 4x2',
+    'net.tx/colour: yellow',
+    'net.tx/pins: brd.gnd brd.tx',
+    '---',
+    '',
+  ].join('\n');
+
+  it('a grid pin is the width of its name, with the colour on a second line', () => {
+    const doc = parse(note);
+    const box = nodePinBox(doc.nodes[0]!.children![0]!, doc)!;
+    const tx = box.pins.find((p) => p.name === 'tx')!;
+    expect(tx.colourShow).toBe('active');
+    expect(tx.w).toBeLessThan(40);
+    expect(pinBoxSvg(box, 0, 0, { owner: 'brd' })).toContain('class="map-pin-colour"');
+    expect(pinBoxSvg(box, 0, 0, { owner: 'brd' })).not.toContain('tx yellow');
+  });
+
+  it('through bottom rewrites the cell face and the net pin', () => {
+    const doc = parse(note);
+    expect(pinFaceBody('gnd@A1,tx@A2', 'tx', 'bottom')).toBe('gnd@A1,tx@A2_');
+    expect(setPinFace(doc, 'brd', 'tx', 'bottom')).toBe(true);
+    expect(retargetPinAnchor(doc, 'brd.tx', 'brd.tx_')).toBe(true);
+    expect(setDataField(doc, 'brd.A2', 'through', 'yes')).toBe(true);
+    expect(setDataField(doc, 'net.tx', 'bus', 'brd.A2..D2')).toBe(true);
+    const text = doc.trailer!.find((s) => s.block === 'raw' && s.name === 'data')!.text;
+    expect(text).toContain('brd.tx_');
+    expect(text).toContain('brd.A2/through: yes');
+    expect(text).toContain('net.tx/bus: brd.A2..D2');
+    expect(doc.nodes[0]!.children![0]!.tags![0]!.body).toContain('tx@A2_');
   });
 });

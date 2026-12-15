@@ -5,7 +5,7 @@ import { wireColoursNote } from './fixtures/wire-colours-note.js';
 let current: MapPage | null = null;
 afterEach(async () => { await current?.close(); current = null; });
 
-interface Sample { label: string; text: string; textColour: string; fill: string; ratio: number }
+interface Sample { label: string; text: string; colour?: string; textColour: string; fill: string; ratio: number }
 
 async function samples(page: MapPage['page'], selector: string, cellSel: string): Promise<Sample[]> {
   return page.evaluate(([selector, cellSel]) => {
@@ -32,7 +32,7 @@ async function samples(page: MapPage['page'], selector: string, cellSel: string)
       const fill = f.rgb.map((c, i) => c * alpha + under[i]! * (1 - alpha));
       const ink = parse(getComputedStyle(text).fill).rgb;
       const [hi, lo] = [lum(fill), lum(ink)].sort((a, b) => b - a) as [number, number];
-      return { label: node.getAttribute('data-pin-anchor') ?? '', text: text.textContent ?? '', textColour: getComputedStyle(text).fill, fill: cs.fill, ratio: (hi + 0.05) / (lo + 0.05) };
+      return { label: node.getAttribute('data-pin-anchor') ?? '', text: text.textContent ?? '', colour: node.getAttribute('data-pin-colour') ?? '', textColour: getComputedStyle(text).fill, fill: cs.fill, ratio: (hi + 0.05) / (lo + 0.05) };
     });
   }, [selector, cellSel] as const);
 }
@@ -43,7 +43,7 @@ for (const light of [false, true]) {
       current = await openMap(wireColoursNote(), { light });
       const pins = await samples(current.page, '.map-pin', '.map-pin-cell');
       expect(pins.length).toBeGreaterThan(20);
-      const colours = new Set(pins.map((p) => p.text.split(' ').slice(1).join(' ') || 'none'));
+      const colours = new Set(pins.map((p) => p.colour || 'none'));
       for (const c of ['red', 'black', 'orange', 'green', 'yellow', 'blue', 'blue', 'white', 'purple', 'brown', 'none']) expect(colours).toContain(c);
       const low = pins.filter((p) => p.ratio < 4.5).map((p) => `${p.label} "${p.text}" ${p.textColour} on ${p.fill} = ${p.ratio.toFixed(2)}`);
       expect(low).toEqual([]);

@@ -691,6 +691,36 @@ function channelOrder(segments: readonly Segment[], leads: readonly { a: Pt[]; b
   return b.to - a.to || b.from - a.from || p - q;
 }
 
+/** Pixels to keep clear of a pill so its wires, and one label, are not on the next board. */
+export interface WireRoom {
+  around: { x: number; y: number; w: number; h: number; top: number; right: number; bottom: number; left: number }[];
+  /** Clear space between column i and column i + 1, pill edge to pill edge. */
+  columnGap: number[];
+  /** Space to the left of the first column. */
+  outerLeft: number;
+  /** Space to the right of the last column. */
+  outerRight: number;
+}
+
+const WIRE_AIR = 6;
+const COLUMN_GAP_FLOOR = 150;
+
+interface WireHalo {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/**
+ * How far the wires stand off each board, and how wide each column gap has to be
+ * for the channel and the lanes beside the boards. The map pack uses this so a
+ * board is not drawn on top of the wires of the board next to it.
+ */
+export function pinWireRoom(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[]): WireRoom {
+  return planPinWires(wires, ports, pills)?.room ?? { around: [], columnGap: [], outerLeft: 0, outerRight: 0 };
+}
+
 /**
  * SVG for the wires whose pins are on drawn pin boxes. Boards are grouped into
  * columns by their left edge. A wire between two columns leaves its pin for the
@@ -699,6 +729,43 @@ function channelOrder(segments: readonly Segment[], leads: readonly { a: Pt[]; b
  * the boards in between. Each wire carries a label of its colour and net name.
  */
 export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[], handles: readonly Pt[] = []): string {
+  const plan = planPinWires(wires, ports, pills, handles);
+  if (!plan) return '';
+  const { routed } = plan;
+  const lines = routed.flatMap(({ wire, points }) => points.slice(1).map((b, k) => ({ wire, a: points[k]!, b })));
+  const placed: Rect[] = [];
+  const labelled = new Set<string>();
+  const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
+  const hits: string[] = [];
+  const labels: string[] = [];
+  routed.forEach(({ wire, points }) => {
+    const d = roundedPath(points);
+    if (!d) return;
+    const halo = wire.colour === 'white' ? 'map-pin-wire-halo is-dark' : wire.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
+    parts.push('<path class="' + halo + '" d="' + d + '"/>');
+    const dash = wire.underside ? ' stroke-dasharray="7 5"' : '';
+    parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '"' + dash + ' style="stroke:' + wireStroke(wire.colour) + '"/>');
+    if (wire.net) hits.push('<path class="map-pin-wire-hit" data-net="' + escXml(wire.net) + '" d="' + d + '"/>');
+    const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
+    if (!text) return;
+    const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
+    const others = lines.filter((l) => l.wire !== wire && (wire.net === null || l.wire.net !== wire.net));
+    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))], others);
+    if (!spot || (spot.crossed && wire.net && labelled.has(wire.net))) return;
+    if (wire.net) labelled.add(wire.net);
+    placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
+    labels.push(
+      '<g class="map-pin-wire-tag"><rect x="' + fmt(spot.x - w / 2) + '" y="' + fmt(spot.y - LABEL_H / 2) + '" width="' + w + '" height="' + LABEL_H +
+        '" rx="6" ry="6" style="stroke:' + wireStroke(wire.colour) + '"/><text x="' + fmt(spot.x) + '" y="' + fmt(spot.y + 3.5) + '" text-anchor="middle">' + escXml(text) + '</text></g>',
+    );
+  });
+  parts.push(...labels);
+  if (hits.length) parts.push('<g class="map-pin-wire-hits">' + hits.join('') + '</g>');
+  parts.push('</g>');
+  return parts.join('');
+}
+
+function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[], handles: readonly Pt[] = []): { routed: Routed[]; room: WireRoom } | null {
   const lefts = [...new Set([...ports.values()].map((p) => Math.round(p.pill.x)))].sort((a, b) => a - b);
   const colOf = (p: WirePort) => lefts.indexOf(Math.round(p.pill.x));
   const segments: Segment[] = [];
@@ -712,7 +779,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
       segments.push({ wire, a, b, colA: colOf(a), colB: colOf(b), ...(back ? { back: true as const } : {}) });
     }
   }
-  if (!segments.length) return '';
+  if (!segments.length) return null;
 
   const rightEdge = (col: number) => Math.max(...pills.filter((p) => Math.round(p.x) === lefts[col]).map((p) => p.x + p.w));
   const gapCentre = (g: number) => (g < 0 ? lefts[0]! - LEFT_CHANNEL : (rightEdge(g) + (lefts[g + 1] ?? rightEdge(g) + 120)) / 2);
@@ -756,6 +823,28 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     a: lead(s.a, faceA(s), laneOf.get(i + 'a') ?? 0, plans[i]![0].route, vxOf.get(i + 'a'), plans[i]![0].leave),
     b: lead(s.b, faceB(s), laneOf.get(i + 'b') ?? 0, plans[i]![1].route, vxOf.get(i + 'b'), plans[i]![1].leave),
   }));
+  const haloKey = (p: Rect) => [Math.round(p.x), Math.round(p.y), Math.round(p.w), Math.round(p.h)].join(':');
+  const halos = new Map<string, WireHalo>();
+  const haloOf = (p: Rect): WireHalo => {
+    const k = haloKey(p);
+    let h = halos.get(k);
+    if (!h) {
+      h = { top: 0, right: 0, bottom: 0, left: 0 };
+      halos.set(k, h);
+    }
+    return h;
+  };
+  const grow = (p: Rect, pt: Pt) => {
+    const h = haloOf(p);
+    h.top = Math.max(h.top, p.y - pt.y);
+    h.bottom = Math.max(h.bottom, pt.y - (p.y + p.h));
+    h.right = Math.max(h.right, pt.x - (p.x + p.w));
+    h.left = Math.max(h.left, p.x - pt.x);
+  };
+  segments.forEach((s, i) => {
+    for (const pt of leads[i]!.a) grow(s.a.pill, pt);
+    for (const pt of leads[i]!.b) grow(s.b.pill, pt);
+  });
 
   const sideOf = segments.map((s, i) => {
     if (s.colB <= s.colA + 1) return null;
@@ -807,43 +896,52 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
         : side === 'top'
           ? Math.min(...span.map((p) => p.y), ya, yb) - STUB - (k + 1) * LANE
           : Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + (k + 1) * LANE;
+      for (const p of span) {
+        const h = haloOf(p);
+        if (y < p.y) h.top = Math.max(h.top, p.y - y);
+        if (y > p.y + p.h) h.bottom = Math.max(h.bottom, y - (p.y + p.h));
+      }
       points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
     }
     points.push(...[...lb].reverse());
     return { wire: s.wire, points: clearHandles(points, handles) };
   });
 
-  const lines = routed.flatMap(({ wire, points }) => points.slice(1).map((b, k) => ({ wire, a: points[k]!, b })));
-  const placed: Rect[] = [];
-  const labelled = new Set<string>();
-  const parts: string[] = ['<g class="map-pin-wires" pointer-events="none">'];
-  const hits: string[] = [];
-  const labels: string[] = [];
-  routed.forEach(({ wire, points }) => {
-    const d = roundedPath(points);
-    if (!d) return;
-    const halo = wire.colour === 'white' ? 'map-pin-wire-halo is-dark' : wire.colour === 'black' ? 'map-pin-wire-halo is-light' : 'map-pin-wire-halo';
-    parts.push('<path class="' + halo + '" d="' + d + '"/>');
-    const dash = wire.underside ? ' stroke-dasharray="7 5"' : '';
-    parts.push('<path class="map-pin-wire" data-net="' + escXml(wire.net ?? '') + '" data-colour="' + escXml(wire.colour) + '" d="' + d + '"' + dash + ' style="stroke:' + wireStroke(wire.colour) + '"/>');
-    if (wire.net) hits.push('<path class="map-pin-wire-hit" data-net="' + escXml(wire.net) + '" d="' + d + '"/>');
-    const text = [wire.colour, wire.net && wire.net !== wire.colour ? wire.net : ''].filter(Boolean).join(' ');
-    if (!text) return;
-    const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
-    const others = lines.filter((l) => l.wire !== wire && (wire.net === null || l.wire.net !== wire.net));
-    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))], others);
-    if (!spot || (spot.crossed && wire.net && labelled.has(wire.net))) return;
-    if (wire.net) labelled.add(wire.net);
-    placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
-    labels.push(
-      '<g class="map-pin-wire-tag"><rect x="' + fmt(spot.x - w / 2) + '" y="' + fmt(spot.y - LABEL_H / 2) + '" width="' + w + '" height="' + LABEL_H +
-        '" rx="6" ry="6" style="stroke:' + wireStroke(wire.colour) + '"/><text x="' + fmt(spot.x) + '" y="' + fmt(spot.y + 3.5) + '" text-anchor="middle">' + escXml(text) + '</text></g>',
-    );
+  const pad = (n: number) => (n > 0 ? Math.ceil(n + LABEL_H / 2 + WIRE_AIR) : 0);
+  const around = pills.map((p) => {
+    const h = halos.get(haloKey(p)) ?? { top: 0, right: 0, bottom: 0, left: 0 };
+    return { x: p.x, y: p.y, w: p.w, h: p.h, top: pad(h.top), right: pad(h.right), bottom: pad(h.bottom), left: pad(h.left) };
   });
-  parts.push(...labels);
-  if (hits.length) parts.push('<g class="map-pin-wire-hits">' + hits.join('') + '</g>');
-  parts.push('</g>');
-  return parts.join('');
+  const stick = (col: number, side: 'left' | 'right') => {
+    let m = 0;
+    for (const p of pills) {
+      if (Math.round(p.x) !== lefts[col]) continue;
+      const h = halos.get(haloKey(p));
+      if (h) m = Math.max(m, side === 'left' ? h.left : h.right);
+    }
+    return m;
+  };
+  const columnGap: number[] = [];
+  for (let g = 0; g < lefts.length - 1; g++) {
+    const list = laneIn.get(g) ?? [];
+    const beside = stick(g, 'right') + stick(g + 1, 'left');
+    if (!list.length && beside === 0) {
+      columnGap.push(0);
+      continue;
+    }
+    const spread = list.length > 1 ? (list.length - 1) * LANE : 0;
+    columnGap.push(Math.max(COLUMN_GAP_FLOOR, Math.ceil(spread + beside + WIRE_AIR * 2 + (list.length || beside ? LABEL_H : 0))));
+  }
+  const leftList = laneIn.get(-1) ?? [];
+  const leftSpread = leftList.length > 1 ? ((leftList.length - 1) / 2) * LANE : 0;
+  const leftStick = lefts.length ? stick(0, 'left') : 0;
+  const outerLeft = Math.ceil(Math.max(leftList.length ? LEFT_CHANNEL + leftSpread + WIRE_AIR + LABEL_H : 0, leftStick ? leftStick + WIRE_AIR + LABEL_H / 2 : 0));
+  const last = lefts.length - 1;
+  const rightList = last >= 0 ? (laneIn.get(last) ?? []) : [];
+  const rightSpread = rightList.length > 1 ? ((rightList.length - 1) / 2) * LANE : 0;
+  const rightStick = last >= 0 ? stick(last, 'right') : 0;
+  const outerRight = Math.ceil(Math.max(rightList.length ? 60 + rightSpread + WIRE_AIR + LABEL_H : 0, rightStick ? rightStick + WIRE_AIR + LABEL_H / 2 : 0));
+  return { routed, room: { around, columnGap, outerLeft, outerRight } };
 }
 
 /**
@@ -878,9 +976,10 @@ function crossings(box: Rect, lines: readonly { a: Pt; b: Pt }[]): number {
 }
 
 /**
- * A point on the route for a label of width w. It never overlaps a placed box, and
- * keeps off other wires where it can: the first spot, longest run first, that crosses
- * none of them, or else the spot that crosses fewest, with how many it crosses.
+ * A point on the route for a label of width w. The centre stays on the stroke, so the
+ * label moves with the wire. It never overlaps a placed box, and it keeps off other
+ * wires where it can: the first spot, longest run first, that crosses none of them,
+ * or else the spot that crosses fewest, with how many it crosses.
  */
 function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[], lines: readonly { a: Pt; b: Pt }[] = []): (Pt & { crossed: number }) | null {
   const runs: { a: Pt; b: Pt; len: number; horizontal: boolean }[] = [];
@@ -900,18 +999,13 @@ function labelSpot(points: readonly Pt[], w: number, placed: readonly Rect[], li
   for (const pass of [0, 1]) {
     for (const run of runs) {
       for (const t of pass ? along(run) : [0.5, 0.35, 0.65, 0.22, 0.78]) {
-        const x0 = run.a.x + (run.b.x - run.a.x) * t;
-        const y0 = run.a.y + (run.b.y - run.a.y) * t;
-        const shifts = [0, 1, -1, 2, -2, 3, -3, 4, -4].map((k) => k * LABEL_H);
-        for (const shift of shifts) {
-          const x = run.horizontal ? x0 : x0 + shift;
-          const y = run.horizontal ? y0 + shift : y0;
-          const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
-          if (placed.some((r) => overlaps(box, r))) continue;
-          const n = crossings(box, lines);
-          if (!n) return { x, y, crossed: 0 };
-          if (!best || n < best.n) best = { at: { x, y }, n };
-        }
+        const x = run.a.x + (run.b.x - run.a.x) * t;
+        const y = run.a.y + (run.b.y - run.a.y) * t;
+        const box = { x: x - w / 2, y: y - LABEL_H / 2, w, h: LABEL_H };
+        if (placed.some((r) => overlaps(box, r))) continue;
+        const n = crossings(box, lines);
+        if (!n) return { x, y, crossed: 0 };
+        if (!best || n < best.n) best = { at: { x, y }, n };
       }
     }
   }

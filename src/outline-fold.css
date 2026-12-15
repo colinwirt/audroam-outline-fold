@@ -1920,6 +1920,18 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   font-family: var(--of-font);
   font-size: 9.5px;
 }
+.map-pin-colour {
+  display: none;
+  fill: var(--map-node-text);
+  font-family: var(--of-font);
+  font-size: 8px;
+}
+.map-pin.is-net-selected .map-pin-colour {
+  display: block;
+}
+.map-pin.is-net-selected .map-pin-label {
+  transform: translateY(-3.5px);
+}
 
 .map-pin-wire-hit {
   fill: none;
@@ -1971,8 +1983,7 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   align-items: center;
   gap: 10px;
   padding: 6px 10px;
-  overflow-x: auto;
-  overflow-y: hidden;
+  overflow: visible;
 }
 .of-net-bar[hidden],
 .of-net-pick[hidden],
@@ -1989,9 +2000,40 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   border-radius: 6px;
   padding: 3px 6px;
 }
+.of-net-colour-btn .dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--pill-stroke);
+  background: var(--sw, transparent);
+}
+.of-net-colour-btn[aria-expanded="true"] .dot {
+  outline: 2px solid var(--gold);
+  outline-offset: 1px;
+}
 .of-net-swatches {
+  position: absolute;
+  z-index: 8;
   display: flex;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  padding: 8px;
+  background: var(--map-node-bg);
+  border: 1px solid var(--pill-stroke);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+.of-net-swatches.is-pop {
+  width: 228px;
+  bottom: calc(100% + 8px);
+  border-radius: 10px;
+}
+.of-net-swatches.is-drawer {
+  left: 0;
+  right: 0;
+  width: auto;
+  bottom: 100%;
+  border-radius: 14px 14px 0 0;
+  justify-content: center;
 }
 .of-net-swatch {
   display: flex;
@@ -2056,6 +2098,7 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 .of-net-chip button,
 .of-net-bar .of-net-icon,
 .of-net-bar .of-net-btn,
+.of-net-bar .of-net-colour-btn,
 .of-net-pick button,
 .of-pin-menu button {
   border: 1px solid var(--pill-stroke);
@@ -2080,6 +2123,16 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 .of-net-bar .of-net-icon {
   padding: 4px 8px;
   white-space: nowrap;
+}
+.of-net-bar .of-net-colour-btn,
+.of-net-bar .of-net-edit {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
 }
 .of-net-pick {
   bottom: 8px;
@@ -2112,6 +2165,53 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 }
 .of-pin-menu button {
   padding: 4px 10px;
+}
+.of-pin-menu.is-detail {
+  bottom: auto;
+  left: 8px;
+  top: 8px;
+  transform: none;
+  height: auto;
+  max-height: calc(100% - 100px);
+  overflow: auto;
+  width: 248px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+}
+.of-pin-menu.is-detail .of-pin-pop-title {
+  font-weight: 600;
+}
+.of-pin-menu.is-detail .of-pin-pop-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+}
+.of-pin-menu.is-detail button[aria-pressed="true"] {
+  border-color: var(--gold);
+}
+.of-wires-view {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 8px 8px;
+  font-size: 11px;
+}
+.of-wires-view button {
+  border: 1px solid var(--pill-stroke);
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: 11px var(--of-font);
+  padding: 2px 6px;
+  cursor: pointer;
+}
+.of-wires-view button[aria-pressed="true"] {
+  border-color: var(--gold);
 }
 .of-wires-toggle {
   pointer-events: auto;
@@ -2176,7 +2276,7 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
     left: 0;
     right: 0;
     bottom: 0;
-    height: 132px;
+    height: 92px;
     border-radius: 14px 14px 0 0;
     flex-wrap: wrap;
     align-content: flex-start;
@@ -2196,7 +2296,7 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 }
 @media (max-width: 720px) {
   #map:has(.of-net-bar:not([hidden])) .of-wires-panel {
-    bottom: 132px;
+    bottom: 92px;
     border-radius: 14px;
   }
 }

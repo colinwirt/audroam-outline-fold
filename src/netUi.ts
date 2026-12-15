@@ -1,5 +1,6 @@
 import type { OutlineFoldDoc } from './types.js';
-import { nodePinout, pinAnchors } from './pinout.js';
+import { columnLetters, nodePinout, parseCellAddress, parseGridSize, pinAnchors, setPinFace } from './pinout.js';
+import { readDataFields } from './dataBlock.js';
 import { wireStroke } from './pinWires.js';
 import {
   WIRE_PALETTE,
@@ -7,6 +8,8 @@ import {
   deleteNet,
   readNetRecords,
   renameNet,
+  retargetPinAnchor,
+  setDataField,
   setNetColour,
   setNetExit,
   setNetPins,
@@ -35,6 +38,8 @@ export interface NetUi {
   afterPaint(): void;
   restore(trailer: OutlineFoldDoc['trailer']): void;
   select(net: string | null): void;
+  /** Right-click menu for one pin: wire, outlet, through-hole, bus, colour name. */
+  openPin(anchor: string, clientX: number, clientY: number): void;
   readonly selected: string | null;
 }
 
@@ -61,7 +66,15 @@ export function attachNetUi(h: NetUiHost): NetUi {
   const nameInput = el('input', 'of-net-name');
   nameInput.setAttribute('aria-label', 'Net name');
   nameInput.spellcheck = false;
+  const colourBtn = el('button', 'of-net-colour-btn');
+  colourBtn.type = 'button';
+  colourBtn.title = 'Colour';
+  colourBtn.setAttribute('aria-label', 'Colour');
+  colourBtn.setAttribute('aria-expanded', 'false');
+  const colourDot = el('span', 'dot');
+  colourBtn.append(colourDot);
   const swatches = el('div', 'of-net-swatches');
+  swatches.hidden = true;
   swatches.setAttribute('role', 'radiogroup');
   swatches.setAttribute('aria-label', 'Colour');
   for (const c of WIRE_PALETTE) {
@@ -87,8 +100,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
   const chips = el('div', 'of-net-pins');
   const addPin = el('button', 'of-net-btn', '+ Pin');
   addPin.type = 'button';
-  const editData = el('button', 'of-net-btn', 'Edit data');
+  const editData = el('button', 'of-net-btn of-net-edit');
   editData.type = 'button';
+  editData.title = 'Edit data';
+  editData.setAttribute('aria-label', 'Edit data');
+  editData.append(pencilIcon());
   const del = el('button', 'of-net-icon', '🗑');
   del.type = 'button';
   del.setAttribute('aria-label', 'Delete net');
@@ -96,7 +112,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   const deletedMsg = el('span', 'of-net-deleted-msg');
   const undoDelete = el('button', 'of-net-btn of-net-undo', 'Undo');
   undoDelete.type = 'button';
-  bar.append(nameInput, swatches, route, chips, addPin, editData, del, deletedMsg, undoDelete);
+  bar.append(nameInput, colourBtn, swatches, route, chips, addPin, editData, del, deletedMsg, undoDelete);
   host.append(bar);
 
   const banner = el('div', 'of-net-pick');
@@ -116,7 +132,13 @@ export function attachNetUi(h: NetUiHost): NetUi {
   newWire.type = 'button';
   pinMenu.append(pinMenuName, newWire);
   host.append(pinMenu);
+  const pinPop = el('div', 'of-pin-menu is-detail');
+  pinPop.hidden = true;
+  pinPop.setAttribute('role', 'dialog');
+  pinPop.setAttribute('aria-label', 'Pin');
+  host.append(pinPop);
   let menuPin: string | null = null;
+  let popAnchor: string | null = null;
 
   const panel = el('div', 'of-wires-panel');
   panel.hidden = true;
@@ -187,19 +209,25 @@ export function attachNetUi(h: NetUiHost): NetUi {
       bar.classList.add('is-deleted');
       bar.classList.remove('is-read-only');
       deletedMsg.textContent = `Deleted ${deleted.name}`;
+      closeColour();
       return;
     }
     bar.classList.remove('is-deleted');
     if (!rec || pick) {
       bar.hidden = true;
+      closeColour();
       return;
     }
     bar.hidden = false;
     const ro = readOnlyHere();
     bar.classList.toggle('is-read-only', ro);
     nameInput.readOnly = ro;
-    for (const c of [swatches, route, addPin, del]) c.hidden = ro;
+    colourBtn.hidden = ro;
+    for (const c of [route, addPin, del]) c.hidden = ro;
+    if (ro) closeColour();
     if (document.activeElement !== nameInput) nameInput.value = rec.name;
+    colourDot.style.setProperty('--sw', rec.colour ? wireStroke(rec.colour) : 'transparent');
+    colourBtn.setAttribute('aria-label', rec.colour ? `Colour ${rec.colour}` : 'Colour');
     for (const b of swatches.querySelectorAll<HTMLButtonElement>('.of-net-swatch')) {
       b.setAttribute('aria-checked', b.dataset.colour === rec.colour ? 'true' : 'false');
     }
@@ -235,9 +263,25 @@ export function attachNetUi(h: NetUiHost): NetUi {
     }
   }
 
+  function pinLabelMode(): 'name' | 'selected' | 'always' {
+    const v = (readDataFields(h.getDoc()).get('view')?.['pin-label'] ?? '').trim().toLowerCase();
+    return v === 'name' || v === 'always' ? v : 'selected';
+  }
+
   function renderPanel(): void {
     if (panel.hidden) return;
     panel.textContent = '';
+    const view = el('div', 'of-wires-view');
+    view.append(el('span', '', 'Pin colour'));
+    const mode = pinLabelMode();
+    for (const [value, label] of [['name', 'Name'], ['selected', 'Selected'], ['always', 'Always']] as const) {
+      const b = el('button', '', label);
+      b.type = 'button';
+      b.dataset.pinLabel = value;
+      b.setAttribute('aria-pressed', mode === value ? 'true' : 'false');
+      view.append(b);
+    }
+    panel.append(view);
     const known = anchors();
     for (const n of nets()) {
       const row = el('button', 'of-wires-row');
@@ -268,6 +312,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
     forgetDeleted();
     selected = net && netOf(net) ? net : null;
     pinMenu.hidden = true;
+    pinPop.hidden = true;
+    popAnchor = null;
     renderBar();
     renderPanel();
     styleSelection();
@@ -286,6 +332,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
     pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins: rec ? [...rec.pins] : first ? [first] : [], colour: rec?.colour ?? '' };
     bar.hidden = true;
     pinMenu.hidden = true;
+    pinPop.hidden = true;
+    popAnchor = null;
     renderBanner();
     styleSelection();
   }
@@ -354,6 +402,18 @@ export function attachNetUi(h: NetUiHost): NetUi {
     h.editData?.(name);
   }
 
+  function closeColour(): void {
+    swatches.hidden = true;
+    colourBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function placeColour(): void {
+    const mobile = !!host.ownerDocument.defaultView?.matchMedia('(max-width: 720px)').matches;
+    swatches.classList.toggle('is-drawer', mobile);
+    swatches.classList.toggle('is-pop', !mobile);
+    swatches.style.left = mobile ? '0px' : colourBtn.offsetLeft + 'px';
+  }
+
   function readOnlyHere(): boolean {
     const b = host.ownerDocument.getElementById('view-parent');
     if (!b || b.hidden) return false;
@@ -361,9 +421,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return label === 'Whole note' || label === 'View parent';
   }
 
-  for (const surface of [bar, banner, pinMenu, panel]) surface.addEventListener('pointerdown', (e) => e.stopPropagation());
+  for (const surface of [bar, banner, pinMenu, pinPop, panel]) surface.addEventListener('pointerdown', (e) => e.stopPropagation());
   bar.addEventListener('click', (e) => {
     const t = e.target as Element;
+    if (t.closest('.of-net-colour-btn')) {
+      const open = swatches.hidden;
+      swatches.hidden = !open;
+      colourBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) placeColour();
+      return;
+    }
     const sw = t.closest<HTMLElement>('.of-net-swatch');
     if (sw && selected) {
       const name = selected;
@@ -446,6 +513,12 @@ export function attachNetUi(h: NetUiHost): NetUi {
   });
 
   panel.addEventListener('click', (e) => {
+    const lab = (e.target as Element).closest<HTMLElement>('[data-pin-label]');
+    if (lab?.dataset.pinLabel) {
+      const v = lab.dataset.pinLabel;
+      commit((doc) => setDataField(doc, 'view', 'pin-label', v === 'selected' ? null : v));
+      return;
+    }
     const row = (e.target as Element).closest<HTMLElement>('.of-wires-row');
     if (row) select(row.dataset.net ?? null);
   });
@@ -476,6 +549,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
     'click',
     (e) => {
       const t = e.target as Element | null;
+      if (host.dataset.mapGesture === 'pan') {
+        delete host.dataset.mapGesture;
+        return;
+      }
+      if (t && !t.closest('.of-net-colour-btn, .of-net-swatches')) closeColour();
       if (!t || t.closest('.of-net-bar, .of-net-pick, .of-wires-panel, .of-pin-menu')) return;
       const pin = t.closest<SVGGElement>('.map-pin[data-pin-anchor]');
       const wire = t.closest<SVGElement>('.map-pin-wire-hit');
@@ -511,6 +589,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (!t.closest('.of-wires-toggle')) {
         if (selected) select(null);
         pinMenu.hidden = true;
+        pinPop.hidden = true;
+        popAnchor = null;
       }
     },
     true,
@@ -529,6 +609,126 @@ export function attachNetUi(h: NetUiHost): NetUi {
   };
   host.ownerDocument.addEventListener('selectionchange', onCaret);
 
+  let popAt: { x: number; y: number } | null = null;
+
+  function placePop(): void {
+    if (!popAt) return;
+    const r = host.getBoundingClientRect();
+    pinPop.style.left = Math.max(8, Math.min(popAt.x - r.left, host.clientWidth - 260)) + 'px';
+    pinPop.style.top = Math.max(8, Math.min(popAt.y - r.top, host.clientHeight - 40)) + 'px';
+  }
+
+  function popButton(label: string, pressed: boolean, run: () => void): HTMLButtonElement {
+    const b = el('button', '', label);
+    b.type = 'button';
+    b.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      run();
+    });
+    return b;
+  }
+
+  function fillPinPop(anchor: string): void {
+    popAnchor = anchor;
+    pinPop.replaceChildren();
+    pinPop.hidden = false;
+    placePop();
+    const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
+    const name = node?.getAttribute('data-pin') ?? anchor.slice(anchor.lastIndexOf('.') + 1);
+    const owner = node?.getAttribute('data-pin-owner') ?? anchor.slice(0, Math.max(0, anchor.lastIndexOf('.')));
+    const cell = node?.getAttribute('data-pin-cell') ?? '';
+    const face = node?.getAttribute('data-pin-face') === 'bottom' ? 'bottom' : 'top';
+    const netName = netOfPin(anchor) ?? netOfPin(anchor.endsWith('_') ? anchor.slice(0, -1) : `${anchor}_`);
+    const rec = netName ? netOf(netName) : null;
+    const fields = readDataFields(h.getDoc());
+    const ro = readOnlyHere();
+    const token = rec?.pins.includes(anchor) ? anchor : rec?.pins.includes(`${anchor}_`) ? `${anchor}_` : anchor;
+    pinPop.append(el('div', 'of-pin-pop-title', name));
+    pinPop.append(el('div', '', rec ? [rec.colour, rec.name, rec.route && rec.route !== 'auto' ? rec.route : ''].filter(Boolean).join(' ') : 'No wire'));
+    if (!rec) {
+      const nw = popButton('New wire', false, () => startPick(null, anchor));
+      nw.hidden = ro;
+      pinPop.append(nw);
+    } else {
+      const routeRow = el('div', 'of-pin-pop-row');
+      routeRow.append(el('span', '', 'Route'));
+      for (const [value, label] of [['', 'Auto'], ['top', 'Top'], ['bottom', 'Bottom']] as const) {
+        const b = popButton(label, (rec.route || '') === value, () => commit((doc) => setNetRoute(doc, rec.name, value === '' ? null : value)));
+        b.disabled = ro;
+        routeRow.append(b);
+      }
+      pinPop.append(routeRow);
+      const exitRow = el('div', 'of-pin-pop-row');
+      exitRow.append(el('span', '', 'Outlet'));
+      const current = rec.exits[token] ?? '';
+      for (const [value, label] of [['', 'Auto'], ['left', 'Left'], ['right', 'Right'], ['up', 'Up'], ['down', 'Down']] as const) {
+        const b = popButton(label, current === value, () => commit((doc) => setNetExit(doc, rec.name, token, value === '' ? null : value)));
+        b.disabled = ro;
+        exitRow.append(b);
+      }
+      pinPop.append(exitRow);
+      const bus = (fields.get(`net.${rec.name}`)?.bus ?? '').trim();
+      const grid = parseGridSize((fields.get(owner)?.grid ?? '').trim());
+      const parsed = cell ? parseCellAddress(cell) : null;
+      if (grid && parsed) {
+        const range = `${owner}.${columnLetters(1)}${parsed.row}..${columnLetters(grid.cols)}${parsed.row}`;
+        const b = popButton(bus ? `Bus ${bus}` : 'Set as bus', !!bus, () => commit((doc) => setDataField(doc, `net.${rec.name}`, 'bus', bus ? null : range)));
+        b.disabled = ro;
+        pinPop.append(b);
+      } else if (bus) pinPop.append(el('div', '', `Bus ${bus}`));
+    }
+    if (cell && owner) {
+      const through = (fields.get(`${owner}.${cell}`)?.through ?? '').trim().toLowerCase() === 'yes';
+      const plain = `${owner}.${name}`;
+      const hole = el('div', 'of-pin-pop-row');
+      hole.append(el('span', '', 'Hole'));
+      const choices: [string, boolean, () => void][] = [
+        ['Pin', !through, () => commit((doc) => setDataField(doc, `${owner}.${cell}`, 'through', null))],
+        ['Through top', through && face === 'top', () => commit((doc) => {
+          const a = setDataField(doc, `${owner}.${cell}`, 'through', 'yes');
+          const b = setPinFace(doc, owner, name, 'top');
+          const c = retargetPinAnchor(doc, `${plain}_`, plain);
+          return a || b || c;
+        })],
+        ['Through bottom', through && face === 'bottom', () => commit((doc) => {
+          const a = setDataField(doc, `${owner}.${cell}`, 'through', 'yes');
+          const b = setPinFace(doc, owner, name, 'bottom');
+          const c = retargetPinAnchor(doc, plain, `${plain}_`);
+          return a || b || c;
+        })],
+      ];
+      for (const [label, pressed, run] of choices) {
+        const b = popButton(label, pressed, run);
+        b.disabled = ro;
+        hole.append(b);
+      }
+      pinPop.append(hole);
+    }
+    const own = (fields.get(anchor)?.label ?? fields.get(anchor.replace(/_+$/, ''))?.label ?? '').trim().toLowerCase();
+    const shown = own === 'color' ? 'colour' : own;
+    const labelRow = el('div', 'of-pin-pop-row');
+    labelRow.append(el('span', '', 'Colour name'));
+    for (const [value, label] of [['', 'Auto'], ['name', 'Name'], ['colour', 'Colour']] as const) {
+      const b = popButton(label, shown === value, () => commit((doc) => setDataField(doc, anchor.replace(/_+$/, ''), 'label', value || null)));
+      b.disabled = ro;
+      labelRow.append(b);
+    }
+    pinPop.append(labelRow);
+  }
+
+  function openPin(anchor: string, clientX: number, clientY: number): void {
+    pinMenu.hidden = true;
+    popAt = { x: clientX, y: clientY };
+    const netName = netOfPin(anchor) ?? netOfPin(`${anchor}_`);
+    if (netName && netOf(netName)) selected = netName;
+    fillPinPop(anchor);
+    renderBar();
+    renderPanel();
+    styleSelection();
+  }
+
   return {
     afterPaint() {
       ensureToggle();
@@ -543,6 +743,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
       renderBanner();
       styleSelection();
       markOthers();
+      if (popAnchor && !pinPop.hidden) fillPinPop(popAnchor);
     },
     restore(trailer) {
       const doc = h.getDoc();
@@ -552,6 +753,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
       h.paint();
     },
     select,
+    openPin,
     get selected() {
       return selected;
     },
@@ -559,3 +761,17 @@ export function attachNetUi(h: NetUiHost): NetUi {
 }
 
 export type { NetRecord };
+
+function pencilIcon(): SVGSVGElement {
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('width', '15');
+  svg.setAttribute('height', '15');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('fill', 'currentColor');
+  path.setAttribute('d', 'M11.6 1.6a1.4 1.4 0 0 1 2 2L6.2 11.1 3.4 12l.9-2.8 7.3-7.6zM3.6 12.6l.5-1.6 1.1 1.1-1.6.5z');
+  svg.append(path);
+  return svg;
+}

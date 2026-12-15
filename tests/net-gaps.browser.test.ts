@@ -63,9 +63,9 @@ describe('View from here', () => {
     }
     expect(await page.locator('.of-net-chip button:visible').count()).toBe(0);
     expect(await page.locator('.of-net-exit:visible').count()).toBe(0);
-    expect(await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).isVisible()).toBe(true);
+    expect(await page.locator('.of-net-edit').isVisible()).toBe(true);
     await tapPin(page, 'ctl.spare');
-    expect(await page.locator('.of-pin-menu').isVisible()).toBe(false);
+    expect(await page.locator('.of-pin-menu:not(.is-detail)').isVisible()).toBe(false);
     expect(await text(page)).toBe(before);
     expect(current.errors).toEqual([]);
   }, 60_000);
@@ -78,6 +78,7 @@ describe('View from here', () => {
     await page.mouse.click(p.x, p.y);
     await page.waitForTimeout(150);
     expect(await page.locator('.of-net-bar').evaluate((b) => b.classList.contains('is-read-only'))).toBe(false);
+    await page.locator('.of-net-colour-btn').click();
     await page.locator('.of-net-swatch[data-colour="yellow"]').click();
     await page.waitForTimeout(200);
     expect(await text(page)).toContain('net.5v/colour: yellow');
@@ -103,7 +104,7 @@ describe('note with no data block', () => {
       expect(t.match(/^--- data ---$/gm)?.length).toBe(1);
       expect(t).toContain('net.n1/pins: ctl.spare fan.in');
       if (tail) expect(t.indexOf('--- layout ---')).toBeLessThan(t.indexOf('--- data ---'));
-      await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).click();
+      await page.locator('.of-net-edit').click();
       await page.waitForTimeout(900);
       const selected = await page.evaluate(() => {
         const sel = (window as any).__editor.selection() as { from: number; to: number };
@@ -135,13 +136,18 @@ describe('narrow viewport 390x844', () => {
     expect(bar.x).toBe(0);
     expect(Math.round(bar.width)).toBe(390);
     expect(Math.round(bar.y + bar.height)).toBe(844);
-    expect(Math.round(bar.height)).toBe(132);
+    expect(Math.round(bar.height)).toBe(92);
     expect(await svgBox()).toEqual(before.svg);
     const afterSelect = await pins();
     expect(afterSelect).toEqual(before.pins);
+    await page.locator('.of-net-colour-btn').click();
+    const drawer = (await page.locator('.of-net-swatches').boundingBox())!;
+    expect(await page.locator('.of-net-swatches').evaluate((e) => e.classList.contains('is-drawer'))).toBe(true);
+    expect(drawer.width).toBeGreaterThan(300);
+    expect(Math.abs(Math.round(drawer.y + drawer.height) - Math.round(bar.y))).toBeLessThanOrEqual(2);
     await page.locator('.of-net-swatch[data-colour="blue"]').click();
     await page.waitForTimeout(200);
-    expect(Math.round((await page.locator('.of-net-bar').boundingBox())!.height)).toBe(132);
+    expect(Math.round((await page.locator('.of-net-bar').boundingBox())!.height)).toBe(92);
     expect(current.errors).toEqual([]);
   }, 60_000);
 

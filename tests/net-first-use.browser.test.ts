@@ -43,6 +43,7 @@ async function wireUp(page: Page, net: { name: string; colour: string; pins: str
   const name = page.locator('.of-net-name');
   await name.fill(net.name);
   await name.press('Enter');
+  await page.locator('.of-net-colour-btn').click();
   await page.locator('.of-net-swatch[data-colour="' + net.colour + '"]').click();
 }
 
@@ -200,6 +201,7 @@ describe('first-use fixes (invented ESP bench)', () => {
         }
         return out;
       }, sel);
+      await page.locator('.of-net-colour-btn').click();
       const rows = [
         ...(await sample('.of-net-chip')),
         ...(await sample('.of-net-bar .of-net-btn')),

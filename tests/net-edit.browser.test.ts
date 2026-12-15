@@ -76,6 +76,9 @@ describe('net bar (real Map, invented note)', () => {
   it('lists swatches by name, and a swatch writes net.<name>/colour as one undo step', async () => {
     const page = await open();
     await tapWire(page, '5v');
+    expect(await page.locator('.of-net-swatch:visible').count()).toBe(0);
+    await page.locator('.of-net-colour-btn').click();
+    expect(await page.locator('.of-net-swatches').evaluate((e) => e.classList.contains('is-pop'))).toBe(true);
     expect(await page.locator('.of-net-swatch .name').allInnerTexts()).toEqual(['red', 'black', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'grey', 'white']);
     expect(await page.locator('.of-net-swatch[aria-checked="true"]').getAttribute('data-colour')).toBe('orange');
     const before = await text(page);
@@ -163,7 +166,7 @@ describe('net bar (real Map, invented note)', () => {
   it('Edit data opens the Data pill, scrolls to the net and highlights its lines', async () => {
     const page = await open();
     await tapWire(page, 'b');
-    await page.locator('.of-net-bar .of-net-btn', { hasText: 'Edit data' }).click();
+    await page.locator('.of-net-edit').click();
     await page.waitForTimeout(700);
     expect(await page.locator('.of-trailer-pill[data-block^="data"]').getAttribute('aria-expanded')).toBe('true');
     const selected = await page.evaluate(() => {
@@ -177,6 +180,7 @@ describe('net bar (real Map, invented note)', () => {
     const page = await open();
     const before = await text(page);
     await tapWire(page, '5v');
+    await page.locator('.of-net-colour-btn').click();
     await page.locator('.of-net-swatch[data-colour="green"]').click();
     await page.waitForTimeout(150);
     const after = await text(page);
@@ -191,7 +195,7 @@ describe('pick mode (real Map, invented note)', () => {
     const page = await open();
     const before = await text(page);
     await tapPin(page, 'ctl.spare');
-    expect(await page.locator('.of-pin-menu').isVisible()).toBe(true);
+    expect(await page.locator('.of-pin-menu:not(.is-detail)').isVisible()).toBe(true);
     await page.locator('.of-pin-menu button', { hasText: 'New wire' }).click();
     await page.waitForTimeout(150);
     expect(await page.locator('.of-net-pick-text').innerText()).toBe('Picking · 1');

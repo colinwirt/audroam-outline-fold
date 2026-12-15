@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.29 — 2026-12-15
+
+Boards are packed with room for the wires on their sides. A wire lane, and its label, no longer runs through the board next to it. The gap between columns follows the wires in that gap.
+
+The net bar keeps colour and Edit data as one icon each. Colour opens a popup, or a drawer along the bottom of a narrow screen.
+
+A wire label sits on its wire, so it moves when the wire moves. Panning the map leaves the selected wire selected.
+
+A grid pin is as wide as its name. The colour name is a second line while that wire is selected, or always, or never, from the Wires list, and each pin can override it. Right-click a pin for its wire, the side it leaves, a through-hole with a top or bottom outlet, and whether the wire is a bus.
+
 ## 0.7.28 — 2026-12-15
 
 A wire that goes around a pill uses the same lanes as the wires already on that side, so it no longer sits on the outlet beside it.

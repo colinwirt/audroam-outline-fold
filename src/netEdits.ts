@@ -138,6 +138,49 @@ export function setNetPins(doc: OutlineFoldDoc, name: string, pins: readonly str
   return withData(doc, (lines) => setField(lines, name, 'pins', pins.join(' ')));
 }
 
+/** Writes `id/field: value` in the data block. Null removes the line. */
+export function setDataField(doc: OutlineFoldDoc, id: string, field: string, value: string | null): boolean {
+  return withData(doc, (lines) => {
+    const want = field.toLowerCase();
+    const hits = lines.map((l, i) => ({ l, i, m: ANY_FIELD.exec(l) })).filter((x) => x.m && x.m[1] === id && x.m[2]!.toLowerCase() === want);
+    const out = [...lines];
+    if (hits.length) {
+      const keep = hits[hits.length - 1]!;
+      const drop = new Set(hits.map((x) => x.i));
+      if (value !== null) {
+        drop.delete(keep.i);
+        const indent = /^[ \t]*/.exec(keep.l)![0];
+        out[keep.i] = `${indent}${id}/${keep.m![2]}: ${value}`;
+      }
+      return out.filter((_, i) => !drop.has(i));
+    }
+    if (value === null) return out;
+    const indent = /^([ \t]*)\S/.exec(out.find((l) => l.trim()) ?? '')?.[1] ?? '';
+    out.push(`${indent}${id}/${field}: ${value}`);
+    return out;
+  });
+}
+
+/** Replaces one pin anchor in every net's pins and exit lines. */
+export function retargetPinAnchor(doc: OutlineFoldDoc, from: string, to: string): boolean {
+  if (!from || from === to) return false;
+  return withData(doc, (lines) => {
+    let changed = false;
+    const out = lines.map((l) => {
+      const m = ANY_FIELD.exec(l);
+      if (!m) return l;
+      const field = m[2]!.toLowerCase();
+      if (field !== 'pins' && field !== 'exit' && field !== 'bus') return l;
+      const next = m[3]!.split(/(\s+|,)/).map((t) => (t === from ? to : t)).join('');
+      if (next === m[3]) return l;
+      changed = true;
+      const indent = /^[ \t]*/.exec(l)![0];
+      return `${indent}${m[1]}/${m[2]}: ${next}`;
+    });
+    return changed ? out : lines;
+  });
+}
+
 export function deleteNet(doc: OutlineFoldDoc, name: string): boolean {
   return withData(doc, (lines) => lines.filter((l) => FIELD_LINE.exec(l)?.[2] !== name));
 }

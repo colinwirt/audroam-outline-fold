@@ -259,6 +259,13 @@ export interface PinBoxOptions {
   jumps?: Record<string, string[]>;
   /** Wire colour name per pin name, written on the pin. */
   colours?: Record<string, string>;
+  /**
+   * How a pin writes its colour name. `name` is the pin name only, `colour` writes it
+   * on the pin, and anything else follows `labelDefault`.
+   */
+  labels?: Record<string, string>;
+  /** `name` hides the colour name, `always` writes it, `selected` draws it on a second line while the wire is selected. */
+  labelDefault?: 'name' | 'selected' | 'always';
 }
 
 export interface PlacedPin {
@@ -277,6 +284,10 @@ export interface PlacedPin {
   pin1?: true;
   /** Colour name of the wire on this pin, or empty. */
   colour: string;
+  /** `inline` writes the colour on the name line. `active` is a second line while the wire is selected. `off` is the stripe only. */
+  colourShow: 'off' | 'active' | 'inline';
+  /** Grid address such as `A2`, without the underside mark. */
+  cell?: string;
   /** The underside face, from an address such as `@A2_`. */
   face?: 'top' | 'bottom';
 }
@@ -341,17 +352,28 @@ function sideAndOrder(pin: PinSpec, type: string | undefined): { side: PinSide; 
   return { side: e[0] as PinSide, rank: e[1] === 'w' ? 0 : 2 };
 }
 
+function colourShowOf(name: string, opts: PinBoxOptions): 'off' | 'active' | 'inline' {
+  const own = (opts.labels?.[name] ?? '').trim().toLowerCase();
+  if (own === 'name') return 'off';
+  if (own === 'colour' || own === 'color') return 'inline';
+  const def = opts.labelDefault ?? 'selected';
+  if (def === 'name') return 'off';
+  if (def === 'always') return 'inline';
+  return 'active';
+}
+
 /** Lay out a pin box. Pure: the same model and options give the same boxes. */
 export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinBoxLayout {
   const diagnostics: TagDiagnostic[] = [];
   const jumpsOf = (name: string) => opts.jumps?.[name] ?? [];
   const colourOf = (name: string) => opts.colours?.[name] ?? '';
-  const labelOf = (name: string) => `${name}${jumpsOf(name).length ? ' →' : ''}${colourOf(name) ? ` ${colourOf(name)}` : ''}`;
+  const showOf = (name: string) => colourShowOf(name, opts);
+  const labelOf = (name: string) => `${name}${jumpsOf(name).length ? ' →' : ''}${showOf(name) === 'inline' && colourOf(name) ? ` ${colourOf(name)}` : ''}`;
   const widthOf = (name: string) => pinCellWidth(labelOf(name)) + (colourOf(name) ? PIN_STRIPE_W : 0);
   const grid = opts.owner?.grid?.trim();
   if (grid) {
     const size = parseGridSize(grid);
-    if (size) return layoutGrid(model, size.cols, size.rows, widthOf, jumpsOf, diagnostics, colourOf);
+    if (size) return layoutGrid(model, size.cols, size.rows, widthOf, jumpsOf, diagnostics, colourOf, showOf);
     diagnostics.push(warn('bad-grid', `grid "${grid}" is not columns x rows, e.g. 2x8`));
   }
   if (model.pins.some((p) => p.cell)) diagnostics.push(warn('cell-without-grid', 'a cell like @A2 needs a grid; set the owner\'s grid to columns x rows, e.g. 8x4'));
@@ -391,7 +413,7 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   const put = (pin: PinSpec, side: PinSide, x: number, y: number, w: number) => {
     const port =
       side === 'n' ? { x: x + w / 2, y } : side === 's' ? { x: x + w / 2, y: y + PIN_CELL_H } : side === 'w' ? { x, y: y + half } : { x: x + w, y: y + half };
-    pins.push({ name: pin.name, role: pin.role, x, y, w, h: PIN_CELL_H, side, port, jumps: jumpsOf(pin.name), colour: colourOf(pin.name) });
+    pins.push({ name: pin.name, role: pin.role, x, y, w, h: PIN_CELL_H, side, port, jumps: jumpsOf(pin.name), colour: colourOf(pin.name), colourShow: showOf(pin.name) });
   };
   for (const side of ['n', 's'] as const) {
     let x = body.x + (bodyW - rowW(sides[side])) / 2;
@@ -478,6 +500,7 @@ function layoutGrid(
   jumpsOf: (name: string) => string[],
   diagnostics: TagDiagnostic[],
   colourOf: (name: string) => string,
+  showOf: (name: string) => 'off' | 'active' | 'inline',
 ): PinBoxLayout {
   const placement = placeInGrid(model.pins, cols, rows);
   diagnostics.push(...placement.diagnostics);
@@ -491,13 +514,15 @@ function layoutGrid(
   placement.cells.forEach((i, at) => {
     if (i < 0) return;
     const p = model.pins[i]!;
-    const x = PIN_GAP + (at % cols) * (cellW + PIN_GAP);
-    const y = PIN_GAP + Math.floor(at / cols) * (PIN_CELL_H + PIN_GAP);
+    const col = (at % cols) + 1;
+    const row = Math.floor(at / cols) + 1;
+    const x = PIN_GAP + (col - 1) * (cellW + PIN_GAP);
+    const y = PIN_GAP + (row - 1) * (PIN_CELL_H + PIN_GAP);
     if (p.blank) {
       blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
       return;
     }
-    placed.push({ pin: i, pos: { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name), ...(p.cell?.face ? { face: p.cell.face } : {}) } });
+    placed.push({ pin: i, pos: { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name), colourShow: showOf(p.name), cell: cellAddress({ col, row }), ...(p.cell?.face ? { face: p.cell.face } : {}) } });
   });
   placed.sort((a, b) => a.pin - b.pin);
   const pins = placed.map((p) => p.pos);
@@ -530,6 +555,47 @@ export function addressPinoutLine(line: string, cols: number, rows: number): str
   return line.slice(0, m.index) + '<p:' + items.join(',') + '>' + line.slice(m.index + m[0].length);
 }
 
+/** The `<p:>` body with one pin's cell face set. Null when that pin has no cell address. */
+export function pinFaceBody(body: string, pin: string, face: 'top' | 'bottom'): string | null {
+  let found = false;
+  const items = body.split(',').map((raw) => {
+    const text = raw.trim();
+    const at = text.lastIndexOf('@');
+    if (at < 0) return raw;
+    const head = text.slice(0, at).trim();
+    const addr = text.slice(at + 1).trim();
+    const eq = head.indexOf('=');
+    const name = (eq >= 0 ? head.slice(eq + 1) : head).trim();
+    if (name !== pin || !addr || /^[nesw]+$/i.test(addr)) return raw;
+    found = true;
+    const base = addr.replace(/_+$/g, '');
+    const next = face === 'bottom' ? `${base}_` : base;
+    return raw.replace(text, `${head}@${next}`);
+  });
+  return found ? items.join(',') : null;
+}
+
+/** Sets the top or bottom face of one grid pin on its `<p:>` tag. */
+export function setPinFace(doc: OutlineFoldDoc, owner: string, pin: string, face: 'top' | 'bottom'): boolean {
+  let changed = false;
+  const visit = (nodes: OutlineNode[] | undefined): void => {
+    for (const n of nodes ?? []) {
+      if (n.writtenId === owner) {
+        const tag = n.tags?.find((t) => t.name === 'p');
+        const next = tag ? pinFaceBody(tag.body, pin, face) : null;
+        if (tag && next && next !== tag.body) {
+          tag.body = next;
+          tag.source = `<p:${next}>`;
+          changed = true;
+        }
+      }
+      visit(n.children);
+    }
+  };
+  visit(doc.nodes);
+  return changed;
+}
+
 /**
  * Data-block fields and pin jumps for a pin box owner. Jumps come from the owner's
  * written child lines whose caption is a pin name or whose id is `owner.pin`.
@@ -557,7 +623,14 @@ export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataF
       if (c) colours[pin] = c;
     }
   }
-  return { ...(owner ? { owner } : {}), pins, jumps, colours };
+  const raw = (data.get('view')?.['pin-label'] ?? '').trim().toLowerCase();
+  const labelDefault: 'name' | 'selected' | 'always' = raw === 'name' || raw === 'always' ? raw : 'selected';
+  const labels: Record<string, string> = {};
+  for (const pin of names) {
+    const v = (pins[pin]?.label ?? '').trim().toLowerCase();
+    if (v === 'name' || v === 'colour' || v === 'color') labels[pin] = v === 'color' ? 'colour' : v;
+  }
+  return { ...(owner ? { owner } : {}), pins, jumps, colours, labelDefault, labels };
 }
 
 /** The laid-out pin box for a node with `<p:>`, or null. */
@@ -613,16 +686,20 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
   for (const p of box.pins) {
     const anchor = opts.owner ? pinAnchor(opts.owner, p.name) : '';
     const hot = !!anchor && anchor === opts.hot;
-    const label = `${p.name}${p.jumps.length ? ' →' : ''}${p.colour ? ` ${p.colour}` : ''}`;
-    const tip = [anchor || p.name, p.role !== p.name ? p.role : '', ...p.jumps.map((j) => `→ ${j}`)].filter(Boolean).join('\n');
+    const inline = p.colourShow === 'inline' && p.colour ? ` ${p.colour}` : '';
+    const label = `${p.name}${p.jumps.length ? ' →' : ''}${inline}`;
+    const tip = [anchor || p.name, p.role !== p.name ? p.role : '', p.colour, ...p.jumps.map((j) => `→ ${j}`)].filter(Boolean).join('\n');
     const cls = `map-pin map-pin-${p.side}${p.jumps.length ? ' is-wired' : ''}${hot ? ' is-hot' : ''}${p.face === 'bottom' ? ' is-underside' : ''}`;
     const one = p.pin1 ? `<circle class="map-pin-one" cx="${p.x + 4}" cy="${p.y + 4}" r="1.8"/>` : '';
     const stripe = p.colour
       ? `<rect class="map-pin-stripe" x="${p.x}" y="${p.y}" width="${PIN_STRIPE_W}" height="${p.h}" rx="2" ry="2" style="fill:${wireStroke(p.colour)}"/>`
       : '';
     const labelX = p.colour ? p.x + PIN_STRIPE_W + (p.w - PIN_STRIPE_W) / 2 : p.x + p.w / 2;
-    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>`;
-    const attrs = `data-pin="${escXml(p.name)}"${anchor ? ` data-pin-anchor="${escXml(anchor)}"` : ''}${p.face ? ` data-pin-face="${p.face}"` : ''}`;
+    const colourLine = p.colourShow === 'active' && p.colour
+      ? `<text class="map-pin-colour" x="${labelX}" y="${p.y + p.h - 1.5}" text-anchor="middle">${escXml(p.colour)}</text>`
+      : '';
+    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>${colourLine}`;
+    const attrs = `data-pin="${escXml(p.name)}"${anchor ? ` data-pin-anchor="${escXml(anchor)}"` : ''}${p.cell ? ` data-pin-cell="${escXml(p.cell)}"` : ''}${opts.owner ? ` data-pin-owner="${escXml(opts.owner)}"` : ''}${p.face ? ` data-pin-face="${p.face}"` : ''}${p.colour ? ` data-pin-colour="${escXml(p.colour)}"` : ''}`;
     if (p.jumps.length) {
       parts.push(`<g class="${cls} map-jump-hit" ${attrs} data-jump="${escXml(p.jumps[0]!)}" cursor="pointer"><title>${escXml(tip)}</title>${cell}</g>`);
     } else {

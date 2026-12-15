@@ -121,6 +121,25 @@ describe('wire labels keep off other nets', () => {
         }
       }
       expect(hits).toEqual([]);
+      const off: string[] = [];
+      for (const t of tags) {
+        const net = t.text.split(' ').at(-1)!;
+        const c = { x: t.box.x + t.box.w / 2, y: t.box.y + t.box.h / 2 };
+        const p = points(svg, net);
+        let near = false;
+        for (let i = 1; i < p.length; i++) {
+          const a = p[i - 1]!;
+          const b = p[i]!;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const len2 = dx * dx + dy * dy;
+          if (len2 < 1e-6) continue;
+          const u = Math.max(0, Math.min(1, ((c.x - a.x) * dx + (c.y - a.y) * dy) / len2));
+          if (Math.hypot(c.x - (a.x + u * dx), c.y - (a.y + u * dy)) < 1) near = true;
+        }
+        if (!near) off.push(t.text);
+      }
+      expect(off).toEqual([]);
     });
   }
 });
