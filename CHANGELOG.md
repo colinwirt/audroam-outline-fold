@@ -6,6 +6,10 @@ An east pin whose other end is to its left leaves that way. The wires take their
 
 A grid pin leaves toward the other pin, including one in the top row. It does not loop over the board.
 
+Pins along the top of a module each leave on their own lane.
+
+A pin on the right or left leaves on that side and crosses clear of the pin labels. A run that a wide board would cover stays outside that board.
+
 A wire that is already clear of a board does not push that board by the distance between them.
 
 ## 0.7.32 — 2026-12-16

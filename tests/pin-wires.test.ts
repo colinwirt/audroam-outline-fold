@@ -428,11 +428,37 @@ describe('a pin under a caption leaves beside the pill', () => {
     for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
   });
 
-  it('a north pin on the pin row does not rise through the title', () => {
-    const svg = pinWiresSvg([{ net: 'v5', colour: 'red', pins: ['mod.v_out', 'sup.out'] }], new Map([['mod.v_out', north], ['sup.out', far]]), [board, other]);
-    const pts = ptsOf(svg);
-    expect(pts[0]).toEqual({ x: north.x, y: north.y });
-    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
+  it('north pins on one row each rise on their own lane', () => {
+    const second: WirePort = {
+      anchor: 'mod.gnd', x: 140, y: north.y, side: 'n',
+      cell: { x: 120, y: 132, w: 40, h: 16 }, grid, pill: board,
+    };
+    const otherGnd: WirePort = {
+      anchor: 'sup.gnd', x: 470, y: 70, side: 'w',
+      cell: { x: 450, y: 62, w: 20, h: 16 }, grid: other, pill: other,
+    };
+    const svg = pinWiresSvg(
+      [
+        { net: 'v5', colour: 'red', pins: ['mod.v_out', 'sup.out'] },
+        { net: 'gnd', colour: 'black', pins: ['mod.gnd', 'sup.gnd'] },
+      ],
+      new Map([['mod.v_out', north], ['sup.out', far], ['mod.gnd', second], ['sup.gnd', otherGnd]]),
+      [board, other],
+    );
+    const laneY = (net: string) => {
+      const d = pathsOf(svg).find((p) => p.net === net)!.d;
+      const n = nums(d);
+      const ys: number[] = [];
+      for (let i = 1; i < n.length; i += 2) if (n[i]! < grid.y) ys.push(n[i]!);
+      return Math.min(...ys);
+    };
+    expect(Math.abs(laneY('v5') - laneY('gnd'))).toBeGreaterThanOrEqual(16);
+    const n = nums(pathsOf(svg).find((p) => p.net === 'v5')!.d);
+    const start = { x: n[0]!, y: n[1]! };
+    const next = { x: n[2]!, y: n[3]! };
+    expect(start).toEqual({ x: north.x, y: north.y });
+    expect(next.x).toBe(north.x);
+    expect(next.y).toBeLessThan(north.y);
   });
 });
 

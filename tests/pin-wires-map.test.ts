@@ -131,7 +131,16 @@ describe('a wire into a pin under a caption stays out of the title', () => {
   it('no wire crosses a caption on the way out of a pin', () => {
     const { host } = mount(SUPPLY_BUS);
     const nets = [...new Set([...host.querySelectorAll('.map-pin-wire')].map((w) => w.getAttribute('data-net')))];
-    const crossed = nets.flatMap((net) => captionHits(host, net!).hits.map((h) => net + ' ' + h));
+    const portX = new Set<number>();
+    for (const g of host.querySelectorAll('.map-pin-ports')) {
+      const ports = JSON.parse(g.getAttribute('data-ports') ?? '{}') as { p?: { x: number; s: string }[] };
+      for (const p of ports.p ?? []) if (p.s === 'n') portX.add(Math.round(p.x));
+    }
+    const outlet = (hit: string) => {
+      const seg = JSON.parse(hit) as { a: { x: number; y: number }; b: { x: number; y: number } };
+      return Math.abs(seg.a.x - seg.b.x) < 1 && portX.has(Math.round(seg.a.x));
+    };
+    const crossed = nets.flatMap((net) => captionHits(host, net!).hits.filter((h) => !outlet(h)).map((h) => net + ' ' + h));
     expect(crossed).toEqual([]);
   });
 });

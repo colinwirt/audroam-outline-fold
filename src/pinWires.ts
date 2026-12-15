@@ -501,26 +501,28 @@ function crossesRows(p: WirePort, kind: Exit): boolean {
 
 /**
  * An east or west pin leaves on the side the wire is going. When that side is its own
- * port, it steps straight out. When the port faces the other way, it climbs the gap
- * above or below its cell and crosses to the side it is going, so it does not stick
- * out the far side on top of the other wires.
+ * port, it steps straight out. When the port is on the other side, it climbs the pill's
+ * own edge and crosses outside the labels.
  */
 function edgeLead(p: WirePort, facing: Facing, kind: Exit, out: number, top: number, bottom: number, outX: number, start: Pt): Pt[] {
   const portSide: Facing = p.side === 'e' ? 'r' : 'l';
   const y = kind === 'up' ? top : bottom;
   const sideX = facing === 'r' ? p.pill.x + p.pill.w + out : p.pill.x - out;
   if (portSide === facing) return [start, { x: sideX, y: p.y }, { x: sideX, y }, { x: outX, y }];
-  const gapY = kind === 'up' ? p.cell.y - ROW_GAP : p.cell.y + p.cell.h + ROW_GAP;
-  return [start, { x: p.x, y: gapY }, { x: sideX, y: gapY }, { x: sideX, y }, { x: outX, y }];
+  const margin = portSide === 'r' ? p.pill.x + p.pill.w - 1 : p.pill.x + 1;
+  return [start, { x: margin, y: p.y }, { x: margin, y }, { x: sideX, y }, { x: outX, y }];
 }
 
-/** Rise to the lane above the pill. A pin under the caption goes out to the pill side first. */
+/**
+ * Rise to the lane above the pill. A north pin rises at its own x, so each outlet
+ * has its own lane. A grid pin under the caption goes out to the pill side first.
+ */
 function riseClear(p: WirePort, facing: Facing, lane: number, top: number, outX: number, x: number, y: number): Pt[] {
   const pill = p.pill;
-  if (y <= pill.y + 6) return [{ x, y }, { x, y: top }, { x: outX, y: top }];
+  if (p.side !== 'grid' || y <= pill.y + 6) return [{ x, y }, { x, y: top }, { x: outX, y: top }];
   const out = STUB + lane * LANE;
   const sideX = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
-  const along = p.side === 'grid' ? Math.min(y, p.grid.y) : y;
+  const along = Math.min(y, p.grid.y);
   return [{ x, y }, { x, y: along }, { x: sideX, y: along }, { x: sideX, y: top }, { x: outX, y: top }];
 }
 
@@ -1075,10 +1077,43 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     const points: Pt[] = [...la];
     const ga = gapFor(s.colA, faceA(s));
     const gb = gapFor(s.colB, faceB(s));
-    const x1 = channelX(ga, i);
-    const x2 = channelX(gb, i);
+    let x1 = channelX(ga, i);
+    let x2 = channelX(gb, i);
+    // A wide board can cover the gap the channel was given. Keep the run outside that board.
+    const covered = (x: number) => pills.find((p) => x > p.x + 1 && x < p.x + p.w - 1);
+    const shove = (x: number, lane: number) => {
+      const hit = covered(x);
+      if (!hit) return x;
+      const goRight = x - hit.x >= hit.x + hit.w - x;
+      return goRight ? hit.x + hit.w + STUB + lane * LANE : hit.x - STUB - lane * LANE;
+    };
+    const laneAt = (g: number) => {
+      const list = laneIn.get(g) ?? [];
+      return Math.max(0, list.indexOf(i));
+    };
+    if (covered(x1)) x1 = shove(x1, laneAt(ga));
+    if (covered(x2)) x2 = shove(x2, laneAt(gb));
+    const cuts = (a: Pt, b: Pt) =>
+      pills.some((p) => {
+        const x0 = Math.min(a.x, b.x);
+        const xh = Math.max(a.x, b.x);
+        const y0 = Math.min(a.y, b.y);
+        const yh = Math.max(a.y, b.y);
+        return xh > p.x + 1 && x0 < p.x + p.w - 1 && yh > p.y + 1 && y0 < p.y + p.h - 1;
+      });
+    const join = (from: Pt, to: Pt) => {
+      if (!cuts(from, to)) {
+        points.push(to);
+        return;
+      }
+      const blocked = pills.filter((p) => cuts(from, { x: to.x, y: from.y }) || cuts({ x: from.x, y: to.y }, to) || cuts(from, to));
+      const side = bypassSide(s, from.y, to.y, blocked);
+      const y = nearestPass(side, from.y, to.y, blocked, 0);
+      points.push({ x: from.x, y }, { x: to.x, y }, to);
+    };
     if (Math.abs(x1 - x2) < 0.5) {
-      points.push({ x: x1, y: ya }, { x: x1, y: yb });
+      join(points[points.length - 1]!, { x: x1, y: ya });
+      join(points[points.length - 1]!, { x: x1, y: yb });
     } else {
       const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
       const side = sideOf[i] ?? bypassSide(s, ya, yb, between);
@@ -1099,7 +1134,9 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
           if (!blocked && dist <= nearWire) h.bottom = Math.max(h.bottom, dist);
         }
       }
-      points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
+      join(points[points.length - 1]!, { x: x1, y: ya });
+      points.push({ x: x1, y }, { x: x2, y });
+      join(points[points.length - 1]!, { x: x2, y: yb });
     }
     points.push(...[...lb].reverse());
     return { wire: s.wire, points: clearHandles(points, handles) };
