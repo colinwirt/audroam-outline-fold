@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.30 — 2026-12-15
+
+Auto routing takes the nearest clear gap between two columns. It no longer climbs over the highest board in the span, or drops under the lowest, when the pins already have a gap at their own height. A pin whose other end is to its right does not leave to the left.
+
+Set as bus picks the pins of the net. It no longer writes a guessed row. Grid pins of one net on one board draw as those cells, so an L stays an L.
+
 ## 0.7.29 — 2026-12-15
 
 Boards are packed with room for the wires on their sides. A wire lane, and its label, no longer runs through the board next to it. The gap between columns follows the wires in that gap.

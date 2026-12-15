@@ -1301,7 +1301,7 @@ function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
     return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
   }).filter((h): h is { x: number; y: number } => h !== null);
   const wires = pinWiresSvg(pinWires(doc), ports, pills, handles);
-  const buses = pinBusBandsSvg(readBuses(readDataFields(doc)), ports);
+  const buses = pinBusBandsSvg(readBuses(readDataFields(doc)), ports, pinWires(doc));
   return buses + wires;
 }
 

@@ -105,6 +105,46 @@ describe('a column-skipping routed wire passes the boards between at the nearest
   });
 });
 
+describe('auto does not tour the map', () => {
+  const A: Rect = { x: 0, y: 200, w: 80, h: 40 };
+  const High: Rect = { x: 200, y: 0, w: 80, h: 40 };
+  const C: Rect = { x: 400, y: 200, w: 80, h: 40 };
+  const edge = (anchor: string, x: number, y: number, side: WirePort['side'], pill: Rect): WirePort => ({
+    anchor, x, y, side, cell: { x: x - 8, y: y - 8, w: 16, h: 16 }, grid: pill, pill,
+  });
+  const ps = new Map<string, WirePort>([
+    ['a.o', edge('a.o', 80, 220, 'e', A)],
+    ['c.i', edge('c.i', 400, 220, 'w', C)],
+  ]);
+
+  it('stays at the pins when the board between them is clear of that height', () => {
+    const p = points(pinWiresSvg([net('w', 'yellow', ['a.o', 'c.i'])], ps, [A, High, C]), 'w');
+    expect(Math.min(...p.map((q) => q.y))).toBeGreaterThan(High.y + High.h);
+  });
+});
+
+describe('auto leaves toward the other pin', () => {
+  const Wide: Rect = { x: 0, y: 0, w: 400, h: 80 };
+  const Narrow: Rect = { x: 300, y: 160, w: 80, h: 60 };
+  const grid = (anchor: string, x: number, y: number, pill: Rect): WirePort => ({
+    anchor, x, y, side: 'grid',
+    cell: { x: x - 10, y: y - 8, w: 20, h: 16 },
+    grid: { x: pill.x + 10, y: pill.y + 10, w: pill.w - 20, h: pill.h - 20 },
+    pill,
+  });
+  const ps = new Map<string, WirePort>([
+    ['w.p', grid('w.p', 380, 40, Wide)],
+    ['n.p', grid('n.p', 320, 190, Narrow)],
+  ]);
+
+  it('does not step left of a pin whose other end is to its right', () => {
+    const p = points(pinWiresSvg([net('n3', 'yellow', ['w.p', 'n.p'])], ps, [Wide, Narrow]), 'n3');
+    const pin = ps.get('n.p')!;
+    expect(p.at(-1)!.x).toBeCloseTo(pin.x);
+    expect(p.at(-2)!.x).toBeGreaterThanOrEqual(pin.x - 1);
+  });
+});
+
 describe('wire labels keep off other nets', () => {
   for (const route of ['top', 'bottom', undefined] as const) {
     it('no label box crosses another net\'s wire (sda route ' + (route ?? 'auto') + ')', () => {

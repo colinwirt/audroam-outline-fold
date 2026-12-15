@@ -392,10 +392,28 @@ function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wir
   return p.side === 'grid' ? { route: round, leave: side } : { route: round };
 }
 
-const faceA = (s: Segment): Facing => (s.back ? 'l' : 'r');
-const faceB = (s: Segment): Facing => (s.back ? 'l' : s.colA === s.colB ? 'r' : 'l');
-/** The column gap a segment's channel runs down: left of its column for a wire sent back that way. */
-const gapOf = (s: Segment) => (s.back ? s.colA - 1 : s.colA);
+const columnFaceA = (s: Segment): Facing => (s.back ? 'l' : 'r');
+const columnFaceB = (s: Segment): Facing => (s.back ? 'l' : s.colA === s.colB ? 'r' : 'l');
+
+/**
+ * The side a pin leaves on Auto. A column face that points away from the other pin is
+ * turned around, so a pin does not set off left when the pin it is going to is on its right.
+ * An outlet the net names, and a wire kept in one column, stay on the column face.
+ */
+function faceToward(s: Segment, from: WirePort, to: WirePort, columnFace: Facing): Facing {
+  if (s.colA === s.colB) return columnFace;
+  const hint = s.wire.exits?.[from.anchor];
+  if (hint) return columnFace;
+  if (to.x > from.x + 0.5 && columnFace === 'l') return 'r';
+  if (to.x < from.x - 0.5 && columnFace === 'r') return 'l';
+  return columnFace;
+}
+
+const faceA = (s: Segment): Facing => faceToward(s, s.a, s.b, columnFaceA(s));
+const faceB = (s: Segment): Facing => faceToward(s, s.b, s.a, columnFaceB(s));
+/** The column gap on the side a pin is leaving: the gap to its right, or the one to its left. */
+const gapFor = (col: number, facing: Facing) => (facing === 'r' ? col : col - 1);
+const gapOf = (s: Segment) => gapFor(s.colA, faceA(s));
 
 /** Whether a wire between two pins of one column runs down the gap on the column's left. */
 function sentLeft(wire: PinWire, a: WirePort, b: WirePort): boolean {
@@ -496,19 +514,15 @@ const HANDLE_CLEAR = 13;
 
 /**
  * Side a column-skipping wire passes the boards between its ends. `net.<name>/route`
- * decides when written. Otherwise both ends in the lower half of their boards go
- * below, both in the upper half go above, and mixed ends take the shorter way.
+ * decides when written. Otherwise it is the nearer of the first clear gaps above and
+ * below the pins, not the far side of the tallest or lowest board in the span.
  */
-function bypassSide(s: Segment, ya: number, yb: number, span: readonly Rect[]): BypassSide {
+function bypassSide(s: Segment, ya: number, yb: number, between: readonly Rect[]): BypassSide {
   if (s.wire.route) return s.wire.route;
-  const half = (p: WirePort) => Math.sign(p.y - (p.pill.y + p.pill.h / 2));
-  const ha = half(s.a);
-  const hb = half(s.b);
-  if (ha > 0 && hb > 0) return 'bottom';
-  if (ha < 0 && hb < 0) return 'top';
-  const over = Math.min(...span.map((p) => p.y), ya, yb) - STUB - LANE;
-  const under = Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + LANE;
-  return ya - over + (yb - over) <= under - ya + (under - yb) ? 'top' : 'bottom';
+  const cost = (y: number) => Math.abs(ya - y) + Math.abs(yb - y);
+  const top = nearestPass('top', ya, yb, between, 0);
+  const bottom = nearestPass('bottom', ya, yb, between, 0);
+  return cost(top) <= cost(bottom) ? 'top' : 'bottom';
 }
 
 const HANDLE_JOG = 4;
@@ -601,25 +615,46 @@ interface Routed {
   points: Pt[];
 }
 
-/** A thick stripboard-style band for each `net.<name>/bus` range. */
-export function pinBusBandsSvg(buses: readonly PinBus[], ports: ReadonlyMap<string, WirePort>): string {
-  if (!buses.length) return '';
+/**
+ * A thick stripboard-style band. An explicit `net.<name>/bus` range fills that rectangle.
+ * Grid pins of one net on one board fill only their own cells, so an L of pins stays an L
+ * instead of the box around them.
+ */
+export function pinBusBandsSvg(buses: readonly PinBus[], ports: ReadonlyMap<string, WirePort>, wires: readonly PinWire[] = []): string {
+  if (!buses.length && !wires.length) return '';
   const parts: string[] = [];
+  const seen = new Set<string>();
+  const paint = (net: string, colour: string, cell: { x: number; y: number; w: number; h: number }) => {
+    const key = [net, Math.round(cell.x), Math.round(cell.y), Math.round(cell.w), Math.round(cell.h)].join(':');
+    if (seen.has(key)) return;
+    seen.add(key);
+    parts.push(
+      `<rect class="map-pin-bus" data-net="${escXml(net)}" data-colour="${escXml(colour)}"` +
+      ` x="${fmt(cell.x)}" y="${fmt(cell.y)}" width="${fmt(cell.w)}" height="${fmt(cell.h)}"` +
+      ` rx="${Math.min(4, cell.h / 3)}" style="fill:${wireStroke(colour)}"/>`,
+    );
+  };
+  for (const wire of wires) {
+    if (!wire.net) continue;
+    const onPill = new Map<string, WirePort[]>();
+    for (const anchor of wire.pins) {
+      const p = ports.get(anchor);
+      if (!p || p.side !== 'grid') continue;
+      const k = [Math.round(p.pill.x), Math.round(p.pill.y), Math.round(p.pill.w), Math.round(p.pill.h)].join(':');
+      onPill.set(k, [...(onPill.get(k) ?? []), p]);
+    }
+    for (const list of onPill.values()) {
+      if (list.length < 2) continue;
+      for (const p of list) paint(wire.net, wire.colour, p.cell);
+    }
+  }
   for (const bus of buses) {
-    const seen = new Set<string>();
     for (const p of ports.values()) {
       if (!p.anchor.startsWith(bus.owner + '.')) continue;
       const col = Math.round((p.cell.x - p.grid.x - PIN_GAP) / (p.cell.w + PIN_GAP)) + 1;
       const row = Math.round((p.cell.y - p.grid.y - PIN_GAP) / (PIN_CELL_H + PIN_GAP)) + 1;
       if (!inBusRange(col, row, bus.from, bus.to)) continue;
-      const key = [Math.round(p.cell.x), Math.round(p.cell.y), Math.round(p.cell.w), Math.round(p.cell.h)].join(':');
-      if (seen.has(key)) continue;
-      seen.add(key);
-      parts.push(
-        `<rect class="map-pin-bus" data-net="${escXml(bus.net)}" data-colour="${escXml(bus.colour)}"` +
-        ` x="${fmt(p.cell.x)}" y="${fmt(p.cell.y)}" width="${fmt(p.cell.w)}" height="${fmt(p.cell.h)}"` +
-        ` rx="${Math.min(4, p.cell.h / 3)}" style="fill:${wireStroke(bus.colour)}"/>`,
-      );
+      paint(bus.net, bus.colour, p.cell);
     }
   }
   return parts.length ? '<g class="map-pin-buses" pointer-events="none">' + parts.join('') + '</g>' : '';
@@ -846,14 +881,15 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     for (const pt of leads[i]!.b) grow(s.b.pill, pt);
   });
 
+  const sameGap = (s: Segment) => gapFor(s.colA, faceA(s)) === gapFor(s.colB, faceB(s));
   const sideOf = segments.map((s, i) => {
-    if (s.colB <= s.colA + 1) return null;
+    if (s.colB <= s.colA + 1 && sameGap(s)) return null;
     const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
-    return bypassSide(s, leads[i]!.a.at(-1)!.y, leads[i]!.b.at(-1)!.y, [...between, s.a.pill, s.b.pill]);
+    return bypassSide(s, leads[i]!.a.at(-1)!.y, leads[i]!.b.at(-1)!.y, between);
   });
   const laneIn = new Map<number, number[]>();
   segments.forEach((s, i) => {
-    const gaps = s.colA === s.colB ? [gapOf(s)] : [s.colA, s.colB - 1];
+    const gaps = sameGap(s) ? [gapOf(s)] : [gapFor(s.colA, faceA(s)), gapFor(s.colB, faceB(s))];
     for (const g of new Set(gaps)) laneIn.set(g, [...(laneIn.get(g) ?? []), i]);
   });
   for (const [g, list] of laneIn) list.sort((p, q) => channelOrder(segments, leads, sideOf, g, p, q));
@@ -881,21 +917,18 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     const ya = la.at(-1)!.y;
     const yb = lb.at(-1)!.y;
     const points: Pt[] = [...la];
-    if (s.colB <= s.colA + 1) {
-      const x = channelX(gapOf(s), i);
-      points.push({ x, y: ya }, { x, y: yb });
+    const ga = gapFor(s.colA, faceA(s));
+    const gb = gapFor(s.colB, faceB(s));
+    const x1 = channelX(ga, i);
+    const x2 = channelX(gb, i);
+    if (Math.abs(x1 - x2) < 0.5) {
+      points.push({ x: x1, y: ya }, { x: x1, y: yb });
     } else {
       const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
       const span = [...between, s.a.pill, s.b.pill];
-      const x1 = channelX(s.colA, i);
-      const x2 = channelX(s.colB - 1, i);
-      const side = bypassSide(s, ya, yb, span);
+      const side = sideOf[i] ?? bypassSide(s, ya, yb, between);
       const k = bypassRank(i, side);
-      const y = s.wire.route
-        ? nearestPass(side, ya, yb, between, k)
-        : side === 'top'
-          ? Math.min(...span.map((p) => p.y), ya, yb) - STUB - (k + 1) * LANE
-          : Math.max(...span.map((p) => p.y + p.h), ya, yb) + STUB + (k + 1) * LANE;
+      const y = nearestPass(side, ya, yb, between, k);
       for (const p of span) {
         const h = haloOf(p);
         if (y < p.y) h.top = Math.max(h.top, p.y - y);

@@ -1,5 +1,5 @@
 import type { OutlineFoldDoc } from './types.js';
-import { columnLetters, nodePinout, parseCellAddress, parseGridSize, pinAnchors, setPinFace } from './pinout.js';
+import { nodePinout, pinAnchors, setPinFace } from './pinout.js';
 import { readDataFields } from './dataBlock.js';
 import { wireStroke } from './pinWires.js';
 import {
@@ -670,14 +670,14 @@ export function attachNetUi(h: NetUiHost): NetUi {
       }
       pinPop.append(exitRow);
       const bus = (fields.get(`net.${rec.name}`)?.bus ?? '').trim();
-      const grid = parseGridSize((fields.get(owner)?.grid ?? '').trim());
-      const parsed = cell ? parseCellAddress(cell) : null;
-      if (grid && parsed) {
-        const range = `${owner}.${columnLetters(1)}${parsed.row}..${columnLetters(grid.cols)}${parsed.row}`;
-        const b = popButton(bus ? `Bus ${bus}` : 'Set as bus', !!bus, () => commit((doc) => setDataField(doc, `net.${rec.name}`, 'bus', bus ? null : range)));
-        b.disabled = ro;
-        pinPop.append(b);
-      } else if (bus) pinPop.append(el('div', '', `Bus ${bus}`));
+      if (bus) {
+        const clear = popButton(`Clear ${bus}`, true, () => commit((doc) => setDataField(doc, `net.${rec.name}`, 'bus', null)));
+        clear.disabled = ro;
+        pinPop.append(clear);
+      }
+      const setBus = popButton('Set as bus', false, () => startPick(rec.name, null));
+      setBus.disabled = ro;
+      pinPop.append(setBus);
     }
     if (cell && owner) {
       const through = (fields.get(`${owner}.${cell}`)?.through ?? '').trim().toLowerCase() === 'yes';

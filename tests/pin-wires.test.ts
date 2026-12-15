@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
-import { pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
+import { pinBusBandsSvg, pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, pinFaceBody, setPinFace } from '../src/pinout.js';
 import { retargetPinAnchor, setDataField } from '../src/netEdits.js';
@@ -246,6 +246,27 @@ describe('wire routing', () => {
     const svg = pinWiresSvg([wire('e', 'black', 'a.out', 'b.in'), wire('w', 'white', 'b.out', 'c.in')], ports, obstacles);
     expect(svg).toContain('map-pin-wire-halo is-light');
     expect(svg).toContain('map-pin-wire-halo is-dark');
+  });
+
+  it('fills an L of grid pins as their own cells, not the box around them', () => {
+    const board = pill(0, 0);
+    board.w = 200;
+    board.h = 80;
+    const cell = (anchor: string, x: number, y: number): WirePort => ({
+      anchor, x: x + 15, y: y + 8, side: 'grid',
+      cell: { x, y, w: 30, h: 16 },
+      grid: { x: 8, y: 8, w: 180, h: 60 },
+      pill: board,
+    });
+    const ports = new Map<string, WirePort>([
+      ['b.a', cell('b.a', 10, 10)],
+      ['b.b', cell('b.b', 10, 30)],
+      ['b.c', cell('b.c', 50, 10)],
+    ]);
+    const svg = pinBusBandsSvg([], ports, [{ net: 'v', colour: 'orange', pins: ['b.a', 'b.b', 'b.c'] }]);
+    const widths = [...svg.matchAll(/width="([^"]+)"/g)].map((m) => Number(m[1]));
+    expect(widths).toEqual([30, 30, 30]);
+    expect(pinBusBandsSvg([], ports, [{ net: 'v', colour: 'orange', pins: ['b.a'] }])).toBe('');
   });
 
   it('rounds corners and drops points on straight runs', () => {
