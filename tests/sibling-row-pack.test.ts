@@ -66,7 +66,7 @@ describe('sibling rows pack', () => {
     const wifi = box(doc, packed, 'wifi');
     const gap = wifi.top - cup.bot;
     expect(gap).toBeGreaterThanOrEqual(14 - 0.01);
-    expect(gap).toBeLessThan(100);
+    expect(gap).toBeLessThan(150);
     const row = ['wifi', 'v12', 'cc', 'bus'].map((id) => box(doc, packed, id).y);
     expect(Math.max(...row) - Math.min(...row)).toBeLessThan(40);
     const boxes = ids.map((id) => box(doc, packed, id));

@@ -1,9 +1,9 @@
 /**
  * Map renderer: doc + fold + layout → SVG L→R pills.
  * Auto-pack (`layout._source === 'auto-pack'`): recursive L→R tidy layout.
- * Parent Y centres on the midpoint of its visible child stack; tree height grows
- * with leaf/sibling count. Recomputed on every paint so fold expand/collapse
- * reflows without overlap.
+ * Parent Y centres on the midpoint of its direct children. That stack is the
+ * height of those children, not of boards further to the right. Recomputed on
+ * every paint so fold expand/collapse reflows without overlap.
  *
  * Scrapbook (0.2.8+): multi-line wrap, task lead SVG, text click ≠ fold; label text selectable (0.2.10); pan clears selection (0.2.11); keyboard only when Map focused (0.2.12); rich caption breaks+HTML + focus-on-click + camera follow/clamp (0.2.13); proportion follow + cameraRecentre + edit ensure (0.2.14); focusId is-focused ring (0.2.15); single stable focus owner = host tabindex=0 + aria-activedescendant, keydown on host (0.2.16).
  * Sealed nodes: omitted until unlocked (no gray stubs) — caller filters doc if needed.
@@ -1564,11 +1564,12 @@ function multiLineText(
 
 /**
  * Deterministic L→R auto-pack for the *visible* (non-collapsed) tree.
- * Parent centres vertically on the midpoint of its child stack; height grows
- * with siblings/leaves. Siblings under the *same parent* share a common left
- * edge (M13) — not a tree-wide depth column. Each parent's child group starts
- * at one groupLeft (parent's painted right + gapX). Stored x is the painted
- * pill centre, so the left edge is groupLeft. The painted caption is
+ * Parent centres vertically on its direct children. The next sibling starts
+ * under this pill; a board in a later column does not add its height to the
+ * stack. Siblings under the *same parent* share a common left edge (M13) —
+ * not a tree-wide depth column. Each parent's child group starts at one
+ * groupLeft (parent's painted right + gapX). Stored x is the painted pill
+ * centre, so the left edge is groupLeft. The painted caption is
  * captionWithoutLinks(displayCaption(title)), including fold and task chrome.
  */
 export function autoPackPositions(
@@ -1604,6 +1605,8 @@ export function autoPackPositions(
     key: string;
     id?: string | null;
     pinBox: PinBoxLayout | null;
+    /** How many column gaps sit to the left of this pill. */
+    col: number;
     pill: { x: number; y: number; w: number; h: number };
   }
   let frames: PackedPin[] = [];
@@ -1627,31 +1630,46 @@ export function autoPackPositions(
     return Math.max(base, protrude + CLOUD_OUTER);
   }
 
-  // Move a subtree up through empty space until a board meets one in its own column.
-  function raiseIntoOpenRows(fromFrame: number, known: Set<string>, floorY: number, minGap: number): number {
-    let slack = Infinity;
+  // Nothing paints above the pack origin. A seated subtree may rise until then.
+  let packFloor = margin;
+
+  // Put this subtree's own pill on `slotTop`. Boards further right may sit
+  // above that slot when the column there is empty. An x-overlap pushes the
+  // whole subtree down, so the pill stays with its children.
+  function seatSubtree(fromFrame: number, known: Set<string>, slotTop: number, minGap: number): void {
+    const node = frames[frames.length - 1];
+    if (!node) return;
+    const nodeBand = bandOf.get(node.key) ?? { top: 0, bottom: 0 };
+    const nodeTop = node.pill.y - nodeBand.top;
+    const shift = slotTop - nodeTop;
+    let drop = 0;
     for (let i = fromFrame; i < frames.length; i++) {
       const f = frames[i]!;
       const band = bandOf.get(f.key) ?? { top: 0, bottom: 0 };
-      const topEdge = f.pill.y - band.top;
-      slack = Math.min(slack, topEdge - floorY);
+      const topEdge = f.pill.y - band.top + shift;
+      drop = Math.max(drop, packFloor - topEdge);
       for (let j = 0; j < fromFrame; j++) {
         const q = frames[j]!;
         const qb = bandOf.get(q.key) ?? { top: 0, bottom: 0 };
         const xHit = f.pill.x < q.pill.x + q.pill.w - 0.5 && q.pill.x < f.pill.x + f.pill.w - 0.5;
         if (!xHit) continue;
-        slack = Math.min(slack, topEdge - (q.pill.y + q.pill.h + qb.bottom + minGap));
+        drop = Math.max(drop, q.pill.y + q.pill.h + qb.bottom + minGap - topEdge);
       }
     }
-    if (!Number.isFinite(slack) || slack <= 0.5) return 0;
+    const net = shift + drop;
+    if (Math.abs(net) <= 0.5) return;
     for (const k of Object.keys(positions)) {
-      if (!known.has(k)) positions[k]!.y -= slack;
+      if (!known.has(k)) positions[k]!.y += net;
     }
-    for (let i = fromFrame; i < frames.length; i++) frames[i]!.pill.y -= slack;
-    return slack;
+    for (let i = fromFrame; i < frames.length; i++) frames[i]!.pill.y += net;
   }
 
-  function layoutSubtree(n: OutlineNode, groupLeft: number, top: number, depth: number): number {
+  function pillSpan(f: PackedPin): { top: number; bottom: number } {
+    const band = bandOf.get(f.key) ?? { top: 0, bottom: 0 };
+    return { top: f.pill.y - band.top, bottom: f.pill.y + f.pill.h + band.bottom };
+  }
+
+  function layoutSubtree(n: OutlineNode, groupLeft: number, top: number, depth: number, col: number): number {
     const key = keyOf(n);
     const code = codes.get(n) === true;
     const shown = displayCaption(n.title);
@@ -1665,6 +1683,7 @@ export function autoPackPositions(
         key,
         id: n.writtenId,
         pinBox: painted.pinBox ?? null,
+        col,
         pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
       });
     };
@@ -1687,8 +1706,9 @@ export function autoPackPositions(
     let y = innerTop;
     const seen = new Set(Object.keys(positions));
     const seenFrames = frames.length;
+    const childFrames: PackedPin[] = [];
     for (let i = 0; i < kids.length; i++) {
-      let minGap = 0;
+      let minGap = gapY;
       if (i > 0) {
         // TL5: two consecutive time leaves under one parent stack 6 px apart.
         // A cloud outline needs room beyond that, or it lands on the next pill.
@@ -1698,11 +1718,20 @@ export function autoPackPositions(
       }
       const known = new Set(Object.keys(positions));
       const fromFrame = frames.length;
-      const ch = layoutSubtree(kids[i]!, childGroupLeft, y, childDepth);
-      const rose = raiseIntoOpenRows(fromFrame, known, innerTop, i > 0 ? minGap : gapY);
-      y += ch - rose;
+      layoutSubtree(kids[i]!, childGroupLeft, y, childDepth, col + 1);
+      seatSubtree(fromFrame, known, y, minGap);
+      const childFrame = frames[frames.length - 1]!;
+      childFrames.push(childFrame);
+      y = pillSpan(childFrame).bottom;
     }
-    const stackH = y - innerTop;
+    let stackTop = Infinity;
+    let stackBot = -Infinity;
+    for (const f of childFrames) {
+      const span = pillSpan(f);
+      stackTop = Math.min(stackTop, span.top);
+      stackBot = Math.max(stackBot, span.bottom);
+    }
+    const stackH = Math.max(0, stackBot - stackTop);
     // A pill taller than its child stack used to stay centred on the stack
     // and spill upward into the sibling above. Shift the stack down so the
     // pill starts at `innerTop` and the children stay centred on the pill.
@@ -1713,10 +1742,10 @@ export function autoPackPositions(
       }
       for (let i = seenFrames; i < frames.length; i++) frames[i]!.pill.y += shift;
     }
-    const py = innerTop + shift + stackH / 2;
+    const py = stackTop + shift + stackH / 2;
     positions[key] = { x, y: py, w: n.layout?.w };
     place(py);
-    return band.top + Math.max(stackH, painted.h) + band.bottom;
+    return pillSpan(frames[frames.length - 1]!).bottom - top;
   }
 
   const roots = doc.nodes || [];
@@ -1727,10 +1756,15 @@ export function autoPackPositions(
     paintedSize.clear();
     frames = [];
     const originY = Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin);
+    packFloor = originY;
     let top = originY;
     for (let i = 0; i < drawn.length; i++) {
-      const h = layoutSubtree(drawn[i]!, left, top, 0);
-      top += h;
+      const known = new Set(Object.keys(positions));
+      const fromFrame = frames.length;
+      layoutSubtree(drawn[i]!, left, top, 0, 0);
+      const rootGap = i > 0 ? stackGap(drawn[i - 1]!, drawn[i]!, 0, gapY * 2) : gapY;
+      seatSubtree(fromFrame, known, top, rootGap);
+      top = pillSpan(frames[frames.length - 1]!).bottom;
       if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
     }
   };
@@ -1769,6 +1803,24 @@ export function autoPackPositions(
     wireLeft = room.outerLeft;
     wireRight = room.outerRight;
     if (grew) packAt(columnLeft());
+  }
+
+  // A wider pill can reach a later column of the row above. One extra column
+  // gap, per column between them, pulls that tail back so the rows can meet.
+  let bump = 0;
+  for (let i = 0; i < frames.length; i++) {
+    const a = frames[i]!;
+    for (let j = i + 1; j < frames.length; j++) {
+      const b = frames[j]!;
+      const cols = Math.abs(a.col - b.col);
+      if (cols < 1) continue;
+      const overlap = Math.min(a.pill.x + a.pill.w, b.pill.x + b.pill.w) - Math.max(a.pill.x, b.pill.x);
+      if (overlap > 0.5) bump = Math.max(bump, Math.ceil(overlap / cols));
+    }
+  }
+  if (bump > 0) {
+    useGap += bump;
+    packAt(columnLeft());
   }
 
   let maxX = margin;
