@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc } from './types.js';
 import { nodePinout, pinAnchors, setPinFace } from './pinout.js';
 import { readDataFields } from './dataBlock.js';
-import { wireStroke } from './pinWires.js';
+import { pinsKeptBesideBus, throughPinAnchors, wireStroke } from './pinWires.js';
 import {
   WIRE_PALETTE,
   addNet,
@@ -37,7 +37,7 @@ export interface NetUi {
   /** Re-applies selection styling and refreshes open panels after a paint. */
   afterPaint(): void;
   restore(trailer: OutlineFoldDoc['trailer']): void;
-  select(net: string | null): void;
+  select(net: string | null, how?: { pan?: boolean }): void;
   /** Right-click menu for one pin: wire, outlet, through-hole, bus, colour name. */
   openPin(anchor: string, clientX: number, clientY: number): void;
   readonly selected: string | null;
@@ -50,7 +50,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
   let selected: string | null = null;
   let deleted: { name: string; timer: number } | null = null;
-  let pick: { net: string | null; start: string; pins: string[]; colour: string } | null = null;
+  let pick: { net: string | null; start: string; pins: string[]; colour: string; bus: boolean } | null = null;
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
     const e = document.createElement(tag);
@@ -308,7 +308,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
     deleted = null;
   }
 
-  function select(net: string | null): void {
+  function select(net: string | null, how: { pan?: boolean } = {}): void {
     forgetDeleted();
     selected = net && netOf(net) ? net : null;
     pinMenu.hidden = true;
@@ -317,7 +317,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
     renderBar();
     renderPanel();
     styleSelection();
-    if (selected && h.reveal && !bar.hidden) h.reveal(selected, bar.getBoundingClientRect().top);
+    if (how.pan !== false && selected && h.reveal && !bar.hidden) h.reveal(selected, bar.getBoundingClientRect().top);
   }
 
   function renderBanner(): void {
@@ -325,11 +325,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
     if (pick) bannerText.textContent = `Picking · ${pick.pins.length}`;
   }
 
-  function startPick(net: string | null, first: string | null): void {
+  function startPick(net: string | null, first: string | null, bus = false): void {
     if (readOnlyHere()) return;
     forgetDeleted();
     const rec = netOf(net);
-    pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins: rec ? [...rec.pins] : first ? [first] : [], colour: rec?.colour ?? '' };
+    pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins: rec ? [...rec.pins] : first ? [first] : [], colour: rec?.colour ?? '', bus };
     bar.hidden = true;
     pinMenu.hidden = true;
     pinPop.hidden = true;
@@ -350,9 +350,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
       const isNew = !p.net;
       commit((doc) => {
         let any = false;
+        const through = p.bus ? throughPinAnchors(doc, readDataFields(doc), p.pins) : new Set<string>();
         for (const other of readNetRecords(doc)) {
           if (other.name === name) continue;
-          const kept = other.pins.filter((x) => !p.pins.includes(x));
+          const kept = pinsKeptBesideBus(other.pins, p.pins, through);
           if (kept.length !== other.pins.length && setNetPins(doc, other.name, kept)) any = true;
         }
         if (isNew ? addNet(doc, name, p.pins, colour) : setNetPins(doc, name, p.pins)) any = true;
@@ -577,7 +578,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
         const anchor = pin.getAttribute('data-pin-anchor')!;
         const net = netOfPin(anchor);
         if (net) {
-          select(net);
+          select(net, { pan: false });
           return;
         }
         select(null);
@@ -675,7 +676,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
         clear.disabled = ro;
         pinPop.append(clear);
       }
-      const setBus = popButton('Set as bus', false, () => startPick(rec.name, null));
+      const setBus = popButton('Set as bus', false, () => startPick(rec.name, null, true));
       setBus.disabled = ro;
       pinPop.append(setBus);
     }

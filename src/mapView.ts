@@ -165,6 +165,7 @@ import {
   DEFAULT_CAM_PADDING_PX,
   DEFAULT_KEEP_VISIBLE_FRAC,
   DEFAULT_RECENTRE_FRAC,
+  visibleFractionOfRect,
   type CamState,
   type WorldRect,
 } from './mapCamera.js';
@@ -2438,6 +2439,7 @@ export function createMapView(
       cam.y = target.y;
       cam.k = target.k;
       applyCam();
+      settleCam();
       return;
     }
     const start = performance.now();
@@ -2464,6 +2466,7 @@ export function createMapView(
         followAnim = null;
         clampCamNow();
         applyCam();
+        settleCam();
       }
     };
     followAnim = {
@@ -2495,6 +2498,32 @@ export function createMapView(
       }
     }
     return { group, kids };
+  }
+
+  /**
+   * Pan, at the current zoom, so the focused node is on screen. A node that is
+   * already mostly visible stays put. Does not mark a user gesture, so a later
+   * follow is not cancelled, and does not zoom a large grid out to fit.
+   */
+  function panFocusIntoView(): void {
+    userCamGesture = false;
+    cancelFollowAnim();
+    const focusId = getFocusId();
+    const { byId } = collectVisiblePillRects();
+    let box: WorldRect | undefined = focusId ? byId.get(focusId) : undefined;
+    if (!box && focusId) {
+      const b = placed.flatMap((r) => r.boxes).find((x) => x.key === focusId);
+      if (b) box = { x: b.x, y: b.y, w: b.w, h: b.h };
+    }
+    if (!box) return;
+    const vp = hostViewport();
+    if (visibleFractionOfRect(cam, vp, box) >= DEFAULT_KEEP_VISIBLE_FRAC) return;
+    const rect = host.getBoundingClientRect();
+    easeCamTo({
+      x: rect.width / 2 - (box.x + box.w / 2) * cam.k,
+      y: rect.height / 2 - (box.y + box.h / 2) * cam.k,
+      k: cam.k,
+    });
   }
 
   function runPendingFollow(): void {
@@ -2707,10 +2736,9 @@ export function createMapView(
     unfoldKeys(path.filter((a) => isCollapsed(doc, a.sessionKey)).map((a) => a.sessionKey));
     setFocusId(focusTarget);
     focusMapForKeys();
-    userCamGesture = false;
-    pendingFollow = { kind: 'focus' };
     onHop?.({ id: toRef(focusTarget), from: toRef(from), node });
     onChange?.();
+    panFocusIntoView();
     return true;
   }
 
@@ -4330,9 +4358,8 @@ export function createMapView(
     walk(doc.nodes);
     unfoldKeys(path.filter((a) => isCollapsed(doc, a.sessionKey)).map((a) => a.sessionKey));
     setFocusId(id);
-    userCamGesture = false;
-    pendingFollow = { kind: 'focus' };
     onChange?.();
+    panFocusIntoView();
     return true;
   }
 
@@ -6185,28 +6212,17 @@ export function createMapView(
       showThreadPop(id);
       return;
     }
-    // Text / pill chrome: select + focus only — never fold.
-    // Label text-drag: keep native Selection (skip paint that would wipe it).
+    // Text / pill chrome: select + focus only — never fold, and never move the
+    // camera. The node is under the pointer. Fitting a large grid would zoom out.
     const prevFocus = getFocusId();
     setFocusId(id);
-    // Always move focus to the map host on node click so keys work.
     focusMapForKeys();
-    userCamGesture = false;
-    pendingFollow = { kind: 'focus' };
     const sel =
       typeof window !== 'undefined' && window.getSelection
         ? window.getSelection()
         : null;
-    if (mapNodeKeepsTextSelection(g, sel)) {
-      // Still ensure visible without wiping selection via paint when possible.
-      runPendingFollow();
-      return;
-    }
-    if (prevFocus !== id) {
-      onChange?.();
-    } else {
-      runPendingFollow();
-    }
+    if (mapNodeKeepsTextSelection(g, sel)) return;
+    if (prevFocus !== id) onChange?.();
   }
 
   /** H8: read --connector-casing once per paint. */
@@ -6525,7 +6541,7 @@ export function createMapView(
       ${foldChrome}
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
-      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc)) : [] }) : ''}
+      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc), doc) : [] }) : ''}
       ${pinBox && n.writtenId ? pinPortsMarkup(pinBox, n.writtenId, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD) : ''}
       ${timeLeaf ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;
@@ -6824,9 +6840,8 @@ export function createMapView(
     });
     if (!next) return;
     setFocusId(next);
-    userCamGesture = false;
-    pendingFollow = { kind: 'focus' };
     onChange?.();
+    panFocusIntoView();
   }
 
   let gestureAbort: AbortController | null = null;
@@ -8324,8 +8339,6 @@ export function createMapView(
           ) {
             setFocusId(had.selectId);
             focusMapForKeys();
-            userCamGesture = false;
-            pendingFollow = { kind: 'focus' };
             onChange?.();
             swallow = armSwallow(now, e.clientX, e.clientY);
           } else if (had.selectId) {
@@ -8769,13 +8782,22 @@ export function createMapView(
     hostId: (k: string) => toRef(k),
     sessionIndex: () => { syncIndex(); return viewIndex; },
     setFocus: (id: string) => {
+      userCamGesture = false;
       const t = handle.revealScoped(id);
       const key = sessionFocus(t) || t;
-      // Camera: root targets follow via pendingFollow; region targets centre their box.
-      const b = placed.flatMap((r) => r.boxes).find((x) => x.key === key || x.key === t);
-      if (b) {
-        const rect = host.getBoundingClientRect();
-        panBy(rect.width / 2 - (b.x + b.w / 2) * cam.k - cam.x, rect.height / 2 - (b.y + b.h / 2) * cam.k - cam.y);
+      // After the host paint, which can put a held camera back.
+      if (regionFocus) {
+        const b = placed.flatMap((r) => r.boxes).find((x) => x.key === key || x.key === t);
+        if (b) {
+          const rect = host.getBoundingClientRect();
+          easeCamTo({
+            x: rect.width / 2 - (b.x + b.w / 2) * cam.k,
+            y: rect.height / 2 - (b.y + b.h / 2) * cam.k,
+            k: cam.k,
+          });
+        }
+      } else {
+        panFocusIntoView();
       }
       return key;
     },
@@ -8795,7 +8817,6 @@ export function createMapView(
       } else {
         setRegionFocus(null);
         setFocusId(t);
-        pendingFollow = { kind: 'focus' };
         onChange?.();
       }
       return t;

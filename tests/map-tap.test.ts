@@ -264,4 +264,15 @@ describe('in-map handle tap rule (0.2.30, same as bindTap)', () => {
     expect(src).toMatch(/touchClickGuarded\(e\.detail, now, nodeTouchTapAt\)/);
     expect(src).toMatch(/e\.type === 'pointerup' && had\.hit/);
   });
+
+  it('a click or tap on the node under the pointer does not move the camera', () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), '../src/mapView.ts'),
+      'utf8',
+    );
+    const click = src.slice(src.indexOf('// Text / pill chrome: select + focus only'), src.indexOf('function connectorCasingOn'));
+    expect(click).not.toMatch(/pendingFollow/);
+    const tap = src.slice(src.indexOf('had.selectId &&'), src.indexOf('} else if (had.selectId)'));
+    expect(tap).not.toMatch(/pendingFollow/);
+  });
 });

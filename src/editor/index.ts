@@ -53,6 +53,13 @@ export interface OutlineEditorOptions {
 
 const ENC_RE = /<enc:[A-Za-z0-9_.-]+>/;
 const TRAILER_RE = /(?:^|\n)---\s*(?:payloads|sealed|enc|keyring|keys|layout)\s*---/i;
+const TRAILING_BLOCK_RE = /(?:^|\n)---\s*(?:payloads|sealed|enc|keyring|keys|layout|assets|data)\s*---/i;
+
+/** True when `offset` sits on or after a trailing block fence, including `--- data ---`. */
+export function offsetInTrailingBlock(text: string, offset: number): boolean {
+  const m = TRAILING_BLOCK_RE.exec(text);
+  return !!m && m.index <= offset;
+}
 
 /**
  * 0.4.5 (Colin): the zone edits only the branch's outline text. Trailing blocks (payloads of
@@ -1062,18 +1069,25 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
         const head = view.state.selection.main.head;
         return head >= line.from && head <= line.to;
       };
+      const showLine = (line: { from: number; to: number }): void => {
+        if (!onLine(line)) {
+          view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+          return;
+        }
+        const block = view.lineBlockAt(line.from);
+        const scroller = view.scrollDOM;
+        if (caretDelta(block.top, block.bottom, scroller.scrollTop, scroller.clientHeight) === 0) return;
+        view.dispatch({ effects: EditorView.scrollIntoView(line.from, { y: 'nearest' }) });
+      };
       const ln = opts.lineOf?.(id);
       if (typeof ln === 'number' && ln >= 0 && ln < doc.lines) {
-        const line = doc.line(ln + 1);
-        if (onLine(line)) return;
-        view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+        showLine(doc.line(ln + 1));
         return;
       }
       for (let i = 1; i <= doc.lines; i++) {
         const line = doc.line(i);
         if (hasIdTag(line.text, local)) {
-          if (onLine(line)) return;
-          view.dispatch({ selection: { anchor: line.from }, effects: EditorView.scrollIntoView(line.from, { y: 'center' }) });
+          showLine(line);
           return;
         }
       }
@@ -1100,6 +1114,10 @@ export function outlineEditor(opts: OutlineEditorOptions): Extension[] {
         if (Date.now() - typedAt < FOLLOW_TYPING_PAUSE_MS) return;
         const id = opts.focus?.get();
         if (!id) return;
+        // A host rewrite (text width, layout) must not pull the caret out of the
+        // data block. A real focus change still follows, via the subscription above.
+        const head = u.state.selection.main.head;
+        if (offsetInTrailingBlock(u.state.doc.toString(), head)) return;
         requestAnimationFrame(() => {
           try { placeFollow(id); } catch { /* view gone */ }
         });

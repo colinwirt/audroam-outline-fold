@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parse } from '../src/parse.js';
-import { pinBusBandsSvg, pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, readBuses, readNets, roundedPath, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
+import { pinBusBandsSvg, pinColours, pinJumps, pinWarningsFor, pinWires, pinWiresSvg, pinWireDiagnostics, pinsKeptBesideBus, readBuses, readNets, roundedPath, throughPinAnchors, wireStroke, type PinWire, type WirePort } from '../src/pinWires.js';
 import { readDataFields } from '../src/dataBlock.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, pinFaceBody, setPinFace } from '../src/pinout.js';
 import { retargetPinAnchor, setDataField } from '../src/netEdits.js';
@@ -133,6 +133,53 @@ describe('bus nets and grid faces', () => {
     const onPart = pinWarningsFor('h1', readDataFields(doc)).map((d) => d.code);
     expect(onPart).toEqual(expect.arrayContaining(['face-net-conflict', 'bad-bus-range']));
     expect(pinWarningsFor('other', readDataFields(doc))).toEqual([]);
+  });
+
+  it('lets a through header keep one bus and a wire on each face', () => {
+    const text = [
+      '- Board',
+      '  - Header <p:5v_in@A1,v1@B1,v3@C1> <a:hdr>',
+      '  - Supply <p:out@e> <a:psu>',
+      '  - Load <p:in@w> <a:load>',
+      '',
+      '--- data ---',
+      'hdr/grid: 3x1',
+      'hdr.A1/through: yes',
+      'hdr.C1/through: yes',
+      'net.v5/colour: red',
+      'net.v5/pins: hdr.5v_in hdr.v1 hdr.v3',
+      'net.feed/colour: red',
+      'net.feed/pins: hdr.5v_in psu.out',
+      'net.out/colour: red',
+      'net.out/pins: hdr.v3_ load.in',
+      '---',
+      '',
+    ].join('\n');
+    const doc = parse(text);
+    const data = readDataFields(doc);
+    expect(pinWireDiagnostics(data, doc).map((d) => d.code)).not.toContain('face-net-conflict');
+    expect(pinWarningsFor('hdr', data, doc).map((d) => d.code)).not.toContain('face-net-conflict');
+    const open = text.replace('hdr.A1/through: yes\n', '').replace('hdr.C1/through: yes\n', '');
+    const bare = parse(open);
+    expect(pinWireDiagnostics(readDataFields(bare), bare).map((d) => d.code)).toContain('face-net-conflict');
+  });
+
+  it('keeps a through pin on its wire when the bus takes the same pin', () => {
+    const doc = parse([
+      '- Board',
+      '  - Header <p:5v_in@A1,v1@B1> <a:hdr>',
+      '',
+      '--- data ---',
+      'hdr/grid: 2x1',
+      'hdr.A1/through: yes',
+      '---',
+      '',
+    ].join('\n'));
+    const data = readDataFields(doc);
+    expect(throughPinAnchors(doc, data, ['hdr.5v_in', 'hdr.v1'])).toEqual(new Set(['hdr.5v_in']));
+    expect(pinsKeptBesideBus(['hdr.5v_in', 'psu.out'], ['hdr.5v_in', 'hdr.v1'], new Set(['hdr.5v_in']))).toEqual(['hdr.5v_in', 'psu.out']);
+    expect(pinsKeptBesideBus(['hdr.v1', 'psu.out'], ['hdr.v1'], new Set())).toEqual(['psu.out']);
+    expect(pinsKeptBesideBus(['hdr.v3_'], ['hdr.v3'], new Set(['hdr.v3']))).toEqual(['hdr.v3_']);
   });
 });
 
@@ -273,6 +320,48 @@ describe('wire routing', () => {
     expect(roundedPath([{ x: 0, y: 0 }, { x: 10, y: 0 }, { x: 20, y: 0 }])).toBe('M 0 0 L 20 0');
     const d = roundedPath([{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 40 }]);
     expect(d).toBe('M 0 0 L 35 0 Q 40 0 40 5 L 40 40');
+  });
+});
+
+describe('a pin under a caption leaves beside the pill', () => {
+  const board = { x: 0, y: 0, w: 220, h: 180 };
+  const grid = { x: 16, y: 120, w: 188, h: 48 };
+  const cell = { x: 20, y: 124, w: 46, h: 16 };
+  const other = { x: 420, y: 40, w: 80, h: 40 };
+  const top: WirePort = {
+    anchor: 'bus.5v_in', x: cell.x + cell.w / 2, y: cell.y + cell.h / 2, side: 'grid', cell, grid, pill: board,
+  };
+  const north: WirePort = {
+    anchor: 'mod.v_out', x: 48, y: 140, side: 'n',
+    cell: { x: 28, y: 132, w: 40, h: 16 }, grid, pill: board,
+  };
+  const far: WirePort = {
+    anchor: 'sup.out', x: 420, y: 60, side: 'w',
+    cell: { x: 400, y: 52, w: 20, h: 16 }, grid: other, pill: other,
+  };
+  const ptsOf = (svg: string) => {
+    const d = pathsOf(svg)[0]!.d;
+    const n = nums(d);
+    const out: { x: number; y: number }[] = [];
+    for (let i = 0; i + 1 < n.length; i += 2) out.push({ x: n[i]!, y: n[i + 1]! });
+    return out;
+  };
+  const outside = (p: { x: number; y: number }) => p.x <= board.x + 0.5 || p.x >= board.x + board.w - 0.5;
+
+  it('a top-row grid pin does not rise through the title', () => {
+    const svg = pinWiresSvg([{ net: 'v5', colour: 'red', pins: ['bus.5v_in', 'sup.out'] }], new Map([['bus.5v_in', top], ['sup.out', far]]), [board, other]);
+    const pts = ptsOf(svg);
+    expect(pts[0]!.x).toBeGreaterThanOrEqual(cell.x);
+    expect(pts[0]!.x).toBeLessThanOrEqual(cell.x + cell.w);
+    expect(pts[0]!.y).toBe(cell.y);
+    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
+  });
+
+  it('a north pin on the pin row does not rise through the title', () => {
+    const svg = pinWiresSvg([{ net: 'v5', colour: 'red', pins: ['mod.v_out', 'sup.out'] }], new Map([['mod.v_out', north], ['sup.out', far]]), [board, other]);
+    const pts = ptsOf(svg);
+    expect(pts[0]).toEqual({ x: north.x, y: north.y });
+    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
   });
 });
 

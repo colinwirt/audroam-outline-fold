@@ -120,11 +120,58 @@ export function readNets(data: DataFields): PinWire[] {
   return out;
 }
 
+/** Grid address of each named pin (`owner.pin` → `A1`), from the same placement the Map draws. */
+function gridCellsByPin(doc: Pick<OutlineFoldDoc, 'nodes'>, data: DataFields): Map<string, string> {
+  const out = new Map<string, string>();
+  walk(doc.nodes, (n) => {
+    if (!n.writtenId) return;
+    const pinout = nodePinout(n);
+    if (!pinout) return;
+    const box = layoutPinBox(pinout.model, { owner: data.get(n.writtenId) });
+    if (box.mode !== 'grid') return;
+    for (const pin of box.pins) if (pin.cell) out.set(pinAnchor(n.writtenId, pin.name), pin.cell);
+  });
+  return out;
+}
+
+function markedThrough(data: DataFields, pinKey: string, cells: ReadonlyMap<string, string>): boolean {
+  if (data.get(pinKey)?.through?.trim().toLowerCase() === 'yes') return true;
+  const laid = cells.get(pinKey);
+  const dot = pinKey.lastIndexOf('.');
+  return !!laid && dot > 0 && data.get(`${pinKey.slice(0, dot)}.${laid}`)?.through?.trim().toLowerCase() === 'yes';
+}
+
+/**
+ * Pins of `other` that stay when a bus takes `taken`. A through-hole pin keeps the wire
+ * already on it: the bus is the jumper, and each face can still hold a wire.
+ */
+export function pinsKeptBesideBus(other: readonly string[], taken: readonly string[], through: ReadonlySet<string>): string[] {
+  const claim = new Set(taken);
+  return other.filter((pin) => {
+    if (!claim.has(pin)) return true;
+    const base = pin.endsWith('_') ? pin.slice(0, -1) : pin;
+    return through.has(base);
+  });
+}
+
+/** Anchors in `anchors` whose cell is `<owner>.A1/through: yes`, including a named pin that sits on that cell. */
+export function throughPinAnchors(doc: Pick<OutlineFoldDoc, 'nodes'>, data: DataFields, anchors: readonly string[]): Set<string> {
+  const cells = gridCellsByPin(doc, data);
+  const out = new Set<string>();
+  for (const anchor of anchors) {
+    const base = anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
+    if (markedThrough(data, base, cells)) out.add(base);
+  }
+  return out;
+}
+
 /**
  * Warnings for `net.<name>/route` values other than `top` or `bottom`, and for `net.<name>/exit`
  * pairs that name a pin not on the net or a side other than left, right, up or down. Each is ignored.
+ * `doc` resolves a named pin to its grid cell, so `<owner>.A1/through: yes` covers that pin.
  */
-export function pinWireDiagnostics(data: DataFields): TagDiagnostic[] {
+export function pinWireDiagnostics(data: DataFields, doc?: Pick<OutlineFoldDoc, 'nodes'>): TagDiagnostic[] {
+  const cells = doc ? gridCellsByPin(doc, data) : new Map<string, string>();
   const out: TagDiagnostic[] = [];
   const faceNets = new Map<string, string[]>();
   for (const [id, rec] of data) {
@@ -161,18 +208,18 @@ export function pinWireDiagnostics(data: DataFields): TagDiagnostic[] {
     const colon = key.lastIndexOf(':');
     const cell = key.slice(0, colon);
     const face = key.slice(colon + 1);
-    const through = data.get(cell)?.through?.trim().toLowerCase() === 'yes';
-    if (!through) out.push({ severity: 'warning', code: 'face-net-conflict', message: `${cell} ${face} face names different nets: ${nets.join(', ')}; inspect the connection` });
+    if (markedThrough(data, cell, cells)) continue;
+    out.push({ severity: 'warning', code: 'face-net-conflict', message: `${cell} ${face} face names different nets: ${nets.join(', ')}; inspect the connection` });
   }
   return out;
 }
 
 /** Wire warnings that belong on this part: they name it, or they name a net that uses one of its pins. */
-export function pinWarningsFor(owner: string, data: DataFields): TagDiagnostic[] {
+export function pinWarningsFor(owner: string, data: DataFields, doc?: Pick<OutlineFoldDoc, 'nodes'>): TagDiagnostic[] {
   const mine = new Set(
     readNets(data).filter((w) => w.net && w.pins.some((p) => p === owner || p.startsWith(owner + '.'))).map((w) => w.net as string),
   );
-  return pinWireDiagnostics(data).filter((d) => {
+  return pinWireDiagnostics(data, doc).filter((d) => {
     if (d.message.includes(owner + '.') || d.message.includes(owner + '/')) return true;
     const net = /^net\.([^/\s]+)/.exec(d.message)?.[1];
     return !!net && mine.has(net);
@@ -442,6 +489,16 @@ function crossesRows(p: WirePort, kind: Exit): boolean {
   return p.side === 'grid' && ((kind === 'up' && !isTopRow(p)) || (kind === 'down' && !isBottomRow(p)));
 }
 
+/** Rise to the lane above the pill. A pin under the caption goes out to the pill side first. */
+function riseClear(p: WirePort, facing: Facing, lane: number, top: number, outX: number, x: number, y: number): Pt[] {
+  const pill = p.pill;
+  if (y <= pill.y + 6) return [{ x, y }, { x, y: top }, { x: outX, y: top }];
+  const out = STUB + lane * LANE;
+  const sideX = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
+  const along = p.side === 'grid' ? Math.min(y, p.grid.y) : y;
+  return [{ x, y }, { x, y: along }, { x: sideX, y: along }, { x: sideX, y: top }, { x: outX, y: top }];
+}
+
 /**
  * Points from a pin out to the column gap on one side of its owner pill. The last
  * point sits just outside the pill on that side. Pins that leave over the top or
@@ -469,7 +526,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
   if (route && p.side !== 'grid' && kind) {
     const y = kind === 'up' ? top : bottom;
     const own = (kind === 'up' && p.side === 'n') || (kind === 'down' && p.side === 's');
-    if (own) return [start, { x: p.x, y }, { x: outX, y }];
+    if (own) return p.side === 'n' ? riseClear(p, facing, lane, y, outX, start.x, start.y) : [start, { x: p.x, y }, { x: outX, y }];
     const out = STUB + lane * LANE;
     if (p.side === 'e' || p.side === 'w') {
       const edge = p.side === 'e' ? pill.x + pill.w + out : pill.x - out;
@@ -477,6 +534,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     }
     const near = p.side === 'n' ? pill.y - out : pill.y + pill.h + out;
     const side = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
+    if (p.side === 'n' && start.y > pill.y + 6) return [start, { x: side, y: start.y }, { x: side, y }, { x: outX, y }];
     return [start, { x: p.x, y: near }, { x: side, y: near }, { x: side, y }, { x: outX, y }];
   }
   if (p.side === 'grid') {
@@ -496,13 +554,13 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
       const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
       return [{ x: edgeX, y: cy }, { x: outX, y: cy }];
     }
-    if (kind === 'up') return [{ x: cx, y: p.cell.y }, { x: cx, y: top }, { x: outX, y: top }];
+    if (kind === 'up') return riseClear(p, facing, lane, top, outX, cx, p.cell.y);
     if (kind === 'down') return [{ x: cx, y: p.cell.y + p.cell.h }, { x: cx, y: bottom }, { x: outX, y: bottom }];
     const gy = p.cell.y - ROW_GAP;
     return [{ x: cx, y: p.cell.y }, { x: cx, y: gy }, { x: outX, y: gy }];
   }
   if (kind === 'up' && (p.side === 'n' || (p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
-    if (p.side === 'n') return [start, { x: p.x, y: top }, { x: outX, y: top }];
+    if (p.side === 'n') return riseClear(p, facing, lane, top, outX, start.x, start.y);
     const edge = p.side === 'e' ? pill.x + pill.w + STUB : pill.x - STUB;
     return [start, { x: edge, y: p.y }, { x: edge, y: top }, { x: outX, y: top }];
   }
