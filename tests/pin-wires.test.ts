@@ -157,6 +157,14 @@ describe('bus nets and grid faces', () => {
     ].join('\n');
     const doc = parse(text);
     const data = readDataFields(doc);
+    const out = pinWires(doc).find((w) => w.net === 'out')!;
+    expect(out.pins).toContain('hdr.v3_');
+    expect(out.underside).toBe(true);
+    const faced = parse(text.replace('net.out/pins: hdr.v3_ load.in', 'net.out/pins: hdr.v3 load.in\nnet.out/face: hdr.v3 bottom'));
+    const wire = pinWires(faced).find((w) => w.net === 'out')!;
+    expect(wire.pins).toContain('hdr.v3');
+    expect(wire.pins).not.toContain('hdr.v3_');
+    expect(wire.underside).toBe(true);
     expect(pinWireDiagnostics(data, doc).map((d) => d.code)).not.toContain('face-net-conflict');
     expect(pinWarningsFor('hdr', data, doc).map((d) => d.code)).not.toContain('face-net-conflict');
     const open = text.replace('hdr.A1/through: yes\n', '').replace('hdr.C1/through: yes\n', '');
@@ -295,7 +303,7 @@ describe('wire routing', () => {
     expect(svg).toContain('map-pin-wire-halo is-dark');
   });
 
-  it('fills an L of grid pins as their own cells, not the box around them', () => {
+  it('links an L of grid pins through the gaps and leaves the names clear', () => {
     const board = pill(0, 0);
     board.w = 200;
     board.h = 80;
@@ -310,10 +318,43 @@ describe('wire routing', () => {
       ['b.b', cell('b.b', 10, 30)],
       ['b.c', cell('b.c', 50, 10)],
     ]);
+    const rects = (svg: string) => [...svg.matchAll(/x="([^"]+)" y="([^"]+)" width="([^"]+)" height="([^"]+)"/g)].map((m) => ({
+      x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), h: Number(m[4]),
+    }));
+    const covers = (r: { x: number; y: number; w: number; h: number }, x: number, y: number) => x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h;
     const svg = pinBusBandsSvg([], ports, [{ net: 'v', colour: 'orange', pins: ['b.a', 'b.b', 'b.c'] }]);
-    const widths = [...svg.matchAll(/width="([^"]+)"/g)].map((m) => Number(m[1]));
-    expect(widths).toEqual([30, 30, 30]);
+    const drawn = rects(svg);
+    expect(drawn).toEqual([
+      { x: 21, y: 24, w: 8, h: 8 },
+      { x: 38, y: 14, w: 14, h: 8 },
+    ]);
+    expect(drawn.some((r) => covers(r, 25, 18))).toBe(false);
     expect(pinBusBandsSvg([], ports, [{ net: 'v', colour: 'orange', pins: ['b.a'] }])).toBe('');
+    const under = pinBusBandsSvg([], ports, [{ net: 'v', colour: 'orange', pins: ['b.a_', 'b.b_'], underside: true }]);
+    expect(rects(under)).toEqual([{ x: 21, y: 24, w: 8, h: 8 }]);
+  });
+
+  it('draws a bus as one link across the gaps, including an empty slot', () => {
+    const board = pill(0, 0);
+    const grid = { x: 0, y: 0, w: 140, h: 40 };
+    const slot = (anchor: string, col: number): WirePort => {
+      const x = 4 + (col - 1) * 34;
+      return {
+        anchor, x: x + 15, y: 12, side: 'grid',
+        cell: { x, y: 4, w: 30, h: 16 }, grid, pill: board,
+      };
+    };
+    const ports = new Map<string, WirePort>([
+      ['bus.a', slot('bus.a', 1)],
+      ['bus.c', slot('bus.c', 3)],
+    ]);
+    const svg = pinBusBandsSvg(
+      [{ net: '5v', colour: 'red', owner: 'bus', from: { col: 1, row: 1 }, to: { col: 3, row: 1 }, range: 'bus.A1..C1' }],
+      ports,
+    );
+    expect(svg).toContain('height="8"');
+    expect(svg).not.toContain('height="16"');
+    expect(svg).toContain('width="42"');
   });
 
   it('rounds corners and drops points on straight runs', () => {
@@ -354,6 +395,36 @@ describe('a pin under a caption leaves beside the pill', () => {
     expect(pts[0]!.x).toBeGreaterThanOrEqual(cell.x);
     expect(pts[0]!.x).toBeLessThanOrEqual(cell.x + cell.w);
     expect(pts[0]!.y).toBe(cell.y);
+    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
+  });
+
+  it('an underside name draws on the same pin, dashed, and keeps its outlet', () => {
+    const lower: WirePort = {
+      anchor: 'bus.v4', x: cell.x + cell.w / 2, y: 150, side: 'grid',
+      cell: { x: cell.x, y: 148, w: cell.w, h: 16 }, grid, pill: board,
+    };
+    const svg = pinWiresSvg(
+      [{ net: 'v5', colour: 'red', pins: ['bus.v4_', 'sup.out'], exits: { 'bus.v4_': 'up' }, underside: true }],
+      new Map([['bus.v4', lower], ['sup.out', far]]),
+      [board, other],
+    );
+    expect(svg).toContain('stroke-dasharray="7 5"');
+    const pts = ptsOf(svg);
+    expect(pts.some((p) => p.y < grid.y)).toBe(true);
+    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
+  });
+
+  it('an up exit from a lower row leaves beside the pill before the title', () => {
+    const lower: WirePort = {
+      anchor: 'bus.v4', x: cell.x + cell.w / 2, y: 150, side: 'grid',
+      cell: { x: cell.x, y: 148, w: cell.w, h: 16 }, grid, pill: board,
+    };
+    const svg = pinWiresSvg(
+      [{ net: 'v5', colour: 'red', pins: ['bus.v4', 'sup.out'], exits: { 'bus.v4': 'up' } }],
+      new Map([['bus.v4', lower], ['sup.out', far]]),
+      [board, other],
+    );
+    const pts = ptsOf(svg);
     for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
   });
 

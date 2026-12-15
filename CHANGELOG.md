@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.32 — 2026-12-16
+
+A wire that skips a column leaves clearance only on the board next to it. Boards further down that column keep their ordinary gap.
+
+A bus draws as a link between neighbouring pins, so each pin keeps its name.
+
+A through-hole is both faces of the pin. Which end a wire uses is on that wire (`net.<name>/face: owner.pin bottom`). The pin keeps its name.
+
+A pin under a caption leaves beside the pill before the wire crosses the title.
+
 ## 0.7.30 — 2026-12-15
 
 Auto routing takes the nearest clear gap between two columns. It no longer climbs over the highest board in the span, or drops under the lowest, when the pins already have a gap at their own height. A pin whose other end is to its right does not leave to the left.

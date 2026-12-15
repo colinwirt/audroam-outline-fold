@@ -1,5 +1,5 @@
 import type { OutlineFoldDoc } from './types.js';
-import { nodePinout, pinAnchors, setPinFace } from './pinout.js';
+import { nodePinout, pinAnchors } from './pinout.js';
 import { readDataFields } from './dataBlock.js';
 import { pinsKeptBesideBus, throughPinAnchors, wireStroke } from './pinWires.js';
 import {
@@ -8,10 +8,10 @@ import {
   deleteNet,
   readNetRecords,
   renameNet,
-  retargetPinAnchor,
   setDataField,
   setNetColour,
   setNetExit,
+  setNetPinFace,
   setNetPins,
   setNetRoute,
   suggestNetColour,
@@ -168,6 +168,19 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return nets().find((n) => n.pins.includes(anchor))?.name ?? null;
   }
 
+  function listsPin(pins: readonly string[] | Set<string>, anchor: string): boolean {
+    const has = (t: string) => (pins instanceof Set ? pins.has(t) : pins.includes(t));
+    const plain = anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
+    return has(plain) || has(`${plain}_`);
+  }
+
+  /** The selected net when it already uses this pin, on either face. */
+  function netListing(anchor: string): string | null {
+    const plain = anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
+    if (listsPin(netOf(selected)?.pins ?? [], plain)) return selected;
+    return netOfPin(plain) ?? netOfPin(`${plain}_`);
+  }
+
   function styleSelection(): void {
     const svg = host.querySelector('svg.map-svg');
     if (!svg) return;
@@ -183,16 +196,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
     for (const t of svg.querySelectorAll<SVGElement>('.map-pin-wire-tag')) t.classList.toggle('map-net-dim', on && !tagIsNet(t, selected));
     for (const p of svg.querySelectorAll<SVGGElement>('.map-pin')) {
       const a = p.getAttribute('data-pin-anchor') ?? '';
-      p.classList.toggle('is-net-selected', on && pins.has(a));
-      p.classList.toggle('map-net-dim', on && !pins.has(a));
+      p.classList.toggle('is-net-selected', on && listsPin(pins, a));
+      p.classList.toggle('map-net-dim', on && !listsPin(pins, a));
     }
     for (const n of svg.querySelectorAll<SVGGElement>('.map-node')) {
-      const hasPin = [...n.querySelectorAll('.map-pin')].some((p) => pins.has(p.getAttribute('data-pin-anchor') ?? ''));
+      const hasPin = [...n.querySelectorAll('.map-pin')].some((p) => listsPin(pins, p.getAttribute('data-pin-anchor') ?? ''));
       n.classList.toggle('map-net-dim', on && !hasPin && !n.querySelector('.map-pin-box'));
     }
     if (pick) {
       for (const p of svg.querySelectorAll<SVGGElement>('.map-pin')) {
-        p.classList.toggle('is-net-selected', pick.pins.includes(p.getAttribute('data-pin-anchor') ?? ''));
+        p.classList.toggle('is-net-selected', listsPin(pick.pins, p.getAttribute('data-pin-anchor') ?? ''));
       }
     }
   }
@@ -640,8 +653,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
     const name = node?.getAttribute('data-pin') ?? anchor.slice(anchor.lastIndexOf('.') + 1);
     const owner = node?.getAttribute('data-pin-owner') ?? anchor.slice(0, Math.max(0, anchor.lastIndexOf('.')));
     const cell = node?.getAttribute('data-pin-cell') ?? '';
-    const face = node?.getAttribute('data-pin-face') === 'bottom' ? 'bottom' : 'top';
-    const netName = netOfPin(anchor) ?? netOfPin(anchor.endsWith('_') ? anchor.slice(0, -1) : `${anchor}_`);
+    const netName = netListing(anchor);
     const rec = netName ? netOf(netName) : null;
     const fields = readDataFields(h.getDoc());
     const ro = readOnlyHere();
@@ -670,6 +682,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
         exitRow.append(b);
       }
       pinPop.append(exitRow);
+      const faceRow = el('div', 'of-pin-pop-row');
+      faceRow.append(el('span', '', 'Wire'));
+      const plain = token.endsWith('_') ? token.slice(0, -1) : token;
+      const onBottom = rec.faces[plain] === 'bottom' || rec.faces[token] === 'bottom' || token.endsWith('_');
+      for (const [value, label] of [['top', 'Top'], ['bottom', 'Bottom']] as const) {
+        const b = popButton(label, onBottom === (value === 'bottom'), () => commit((doc) => setNetPinFace(doc, rec.name, token, value)));
+        b.disabled = ro;
+        faceRow.append(b);
+      }
+      pinPop.append(faceRow);
       const bus = (fields.get(`net.${rec.name}`)?.bus ?? '').trim();
       if (bus) {
         const clear = popButton(`Clear ${bus}`, true, () => commit((doc) => setDataField(doc, `net.${rec.name}`, 'bus', null)));
@@ -682,23 +704,11 @@ export function attachNetUi(h: NetUiHost): NetUi {
     }
     if (cell && owner) {
       const through = (fields.get(`${owner}.${cell}`)?.through ?? '').trim().toLowerCase() === 'yes';
-      const plain = `${owner}.${name}`;
       const hole = el('div', 'of-pin-pop-row');
       hole.append(el('span', '', 'Hole'));
       const choices: [string, boolean, () => void][] = [
         ['Pin', !through, () => commit((doc) => setDataField(doc, `${owner}.${cell}`, 'through', null))],
-        ['Through top', through && face === 'top', () => commit((doc) => {
-          const a = setDataField(doc, `${owner}.${cell}`, 'through', 'yes');
-          const b = setPinFace(doc, owner, name, 'top');
-          const c = retargetPinAnchor(doc, `${plain}_`, plain);
-          return a || b || c;
-        })],
-        ['Through bottom', through && face === 'bottom', () => commit((doc) => {
-          const a = setDataField(doc, `${owner}.${cell}`, 'through', 'yes');
-          const b = setPinFace(doc, owner, name, 'bottom');
-          const c = retargetPinAnchor(doc, plain, `${plain}_`);
-          return a || b || c;
-        })],
+        ['Through', through, () => commit((doc) => setDataField(doc, `${owner}.${cell}`, 'through', 'yes'))],
       ];
       for (const [label, pressed, run] of choices) {
         const b = popButton(label, pressed, run);
@@ -722,8 +732,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
   function openPin(anchor: string, clientX: number, clientY: number): void {
     pinMenu.hidden = true;
     popAt = { x: clientX, y: clientY };
-    const netName = netOfPin(anchor) ?? netOfPin(`${anchor}_`);
-    if (netName && netOf(netName)) selected = netName;
+    const netName = netListing(anchor);
+    if (netName) selected = netName;
     fillPinPop(anchor);
     renderBar();
     renderPanel();

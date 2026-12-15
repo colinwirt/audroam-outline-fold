@@ -41,6 +41,101 @@ function mount(text: string) {
   return { host, doc: () => doc };
 }
 
+const SUPPLY_BUS = [
+  '- Rig',
+  '  - 12V <p:12v,gnd> <a:12sup1>',
+  '    - Constant Current / Constant Voltage 5.00V 0.100A <p:v_in@w,gnd_in@w,v_out,gnd_out> <a:sup2>',
+  '      - 5V Bus <p:gnd1,gnd_in,5v_in,v1,-,-,-,-,gnd2,-,-,v2,-,-,-,-,gnd3,gnd4,v4,v3,pt1,pt2,pt3,pt4> <a:5bus1>',
+  '        - Regulator <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <a:reg1>',
+  '          - 3V3 Bus <p:gnd_in@s,v3_in@s,gnd1..4@n,v1..5@n,p1..4@n> <a:3bus1>',
+  '            - Uart <p:gnd,cts,vcc,tx,rx,dtr> <a:uart1>',
+  '            - Radio <p:v@n,rx@n,tx@n,gnd@n,io0@w,io2@w> <a:radio1>',
+  '        - Level <a:lvl1> <p:hv4@w,hv3@w,hgnd@w,hv@w,hv2@w,hv1@w,lv_aux,lv4,lv3,lgnd,lv,lv2,lv1>',
+  '',
+  '--- data ---',
+  '5bus1/grid: 8x4',
+  'net.5v/colour: red',
+  'net.5v/pins: reg1.v_in 5bus1.v4',
+  'net.5v/exit: 5bus1.v4 up',
+  'net.gnd/colour: brown',
+  'net.gnd/pins: reg1.gnd_out 3bus1.gnd_in',
+  'net.gnd2/colour: black',
+  'net.gnd2/pins: reg1.gnd_in 5bus1.gnd3',
+  'net.gnd2/route: bottom',
+  'net.gnd2/exit: 5bus1.gnd3 left',
+  'net.v3/colour: orange',
+  'net.v3/pins: 3bus1.v3_in reg1.v_out',
+  'net.gnd4/colour: black',
+  'net.gnd4/pins: sup2.gnd_out 5bus1.gnd_in',
+  'net.gnd4/route: bottom',
+  'net.gnd4/exit: 5bus1.gnd_in up',
+  'net.12v/colour: yellow',
+  'net.12v/pins: 12sup1.12v sup2.v_in',
+  'net.gnd5/colour: black',
+  'net.gnd5/pins: 12sup1.gnd sup2.gnd_in',
+  'net.n1/colour: green',
+  'net.n1/pins: lvl1.hv1 5bus1.pt2',
+  'net.n1/route: bottom',
+  'net.n2/colour: yellow',
+  'net.n2/pins: 5bus1.pt1 lvl1.hv2',
+  'net.n2/exit: 5bus1.pt1 down',
+  'net.hv/colour: red',
+  'net.hv/pins: 5bus1.v3 lvl1.hv',
+  'net.hv/exit: 5bus1.v3 right',
+  'net.rail/colour: orange',
+  'net.rail/pins: radio1.v 3bus1.v1 3bus1.v2 3bus1.v3 3bus1.v4 3bus1.v5',
+  'net.rx/colour: green',
+  'net.rx/pins: radio1.rx uart1.tx',
+  'net.rx/route: bottom',
+  'net.tx/colour: yellow',
+  'net.tx/pins: radio1.tx uart1.rx',
+  'net.tx/exit: uart1.rx right',
+  'net.5v3/colour: red',
+  'net.5v3/pins: sup2.v_out 5bus1.5v_in',
+  '---',
+  '',
+].join('\n');
+
+function captionHits(host: HTMLElement, net: string) {
+  const d = host.querySelector('.map-pin-wire[data-net="' + net + '"]')?.getAttribute('d') ?? '';
+  const n = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+  const pts: { x: number; y: number }[] = [];
+  for (let i = 0; i + 1 < n.length; i += 2) pts.push({ x: n[i]!, y: n[i + 1]! });
+  const hits: string[] = [];
+  for (const g of host.querySelectorAll<SVGGElement>('.map-pin-ports')) {
+    const pill = g.closest('.map-node')?.querySelector('rect.map-pill');
+    if (!pill) continue;
+    const box = JSON.parse(g.getAttribute('data-ports') ?? '{}') as { b: number[] };
+    const rx = Number(pill.getAttribute('x'));
+    const ry = Number(pill.getAttribute('y'));
+    const rw = Number(pill.getAttribute('width'));
+    const top = box.b[1]!;
+    const band = { x: rx + 6, y: ry + 2, w: rw - 12, h: top - ry - 6 };
+    if (band.h <= 4) continue;
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]!;
+      const b = pts[i]!;
+      const x0 = Math.min(a.x, b.x);
+      const x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const y1 = Math.max(a.y, b.y);
+      if (x1 >= band.x && x0 <= band.x + band.w && y1 >= band.y && y0 <= band.y + band.h) {
+        hits.push(JSON.stringify({ band, a, b }));
+      }
+    }
+  }
+  return { d, hits };
+}
+
+describe('a wire into a pin under a caption stays out of the title', () => {
+  it('no wire crosses a caption on the way out of a pin', () => {
+    const { host } = mount(SUPPLY_BUS);
+    const nets = [...new Set([...host.querySelectorAll('.map-pin-wire')].map((w) => w.getAttribute('data-net')))];
+    const crossed = nets.flatMap((net) => captionHits(host, net!).hits.map((h) => net + ' ' + h));
+    expect(crossed).toEqual([]);
+  });
+});
+
 describe('wires on the Map for boards nested as a chain', () => {
   it('lays the chain left to right and draws a labelled wire for every net', () => {
     const { host } = mount(CHAIN);

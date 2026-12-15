@@ -34,6 +34,23 @@ const note = [
   '---',
 ].join('\n');
 
+describe('a wire over a tall column', () => {
+  it('does not pad every board by the distance up to that wire', () => {
+    const lines = ['- Source <p:out@e> <id:src>'];
+    for (let i = 0; i < 8; i++) lines.push(`  - Board ${i} <p:in@w> <id:b${i}>`);
+    lines.push('  - Far <id:far>', '    - Sink <p:in@w> <id:sink>', '', '--- data ---', 'net.n/colour: red', 'net.n/pins: src.out sink.in', '---', '');
+    const doc = parse(lines.join('\n'));
+    const packed = autoPackPositions(doc, { gapY: 14, isNodeCollapsed: () => false });
+    const edge = (i: number) => {
+      const above = packed.nodes[`b${i}`]!;
+      const below = packed.nodes[`b${i + 1}`]!;
+      return below.y - height(doc, `b${i + 1}`) / 2 - (above.y + height(doc, `b${i}`) / 2);
+    };
+    const gaps = Array.from({ length: 7 }, (_, i) => Math.round(edge(i)));
+    expect(Math.max(...gaps)).toBeLessThan(20);
+  });
+});
+
 describe('auto pack leaves room for wires', () => {
   it('opens the gap between stacked boards by the lanes on the facing sides', () => {
     const doc = parse(note);

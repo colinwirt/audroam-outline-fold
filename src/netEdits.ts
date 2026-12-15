@@ -7,6 +7,8 @@ export interface NetRecord {
   pins: string[];
   route: string;
   exits: Record<string, string>;
+  /** Which end of a through pin this wire uses. Absent means top. */
+  faces: Record<string, 'top' | 'bottom'>;
 }
 
 export const WIRE_PALETTE = ['red', 'black', 'orange', 'yellow', 'green', 'blue', 'purple', 'brown', 'grey', 'white'] as const;
@@ -35,7 +37,7 @@ export function readNetRecords(doc: Pick<OutlineFoldDoc, 'trailer'>): NetRecord[
     const m = ANY_FIELD.exec(line);
     if (!m || !m[1]!.startsWith('net.')) continue;
     const name = m[1]!.slice(4);
-    const rec = out.get(name) ?? { name, colour: '', pins: [], route: '', exits: {} };
+    const rec = out.get(name) ?? { name, colour: '', pins: [], route: '', exits: {}, faces: {} };
     const field = m[2]!.toLowerCase();
     if (field === 'pins') rec.pins = m[3]!.split(/[\s,]+/).filter(Boolean);
     else if (field === 'colour' || field === 'color') rec.colour = m[3]!.trim().toLowerCase();
@@ -45,6 +47,13 @@ export function readNetRecords(doc: Pick<OutlineFoldDoc, 'trailer'>): NetRecord[
       for (const part of m[3]!.split(',')) {
         const [pin, side] = part.trim().split(/\s+/);
         if (pin && side) rec.exits[pin] = side.toLowerCase();
+      }
+    } else if (field === 'face') {
+      rec.faces = {};
+      for (const part of m[3]!.split(',')) {
+        const [pin, side] = part.trim().split(/\s+/);
+        const face = side?.toLowerCase();
+        if (pin && (face === 'top' || face === 'bottom')) rec.faces[pin] = face;
       }
     }
     out.set(name, rec);
@@ -158,6 +167,79 @@ export function setDataField(doc: OutlineFoldDoc, id: string, field: string, val
     const indent = /^([ \t]*)\S/.exec(out.find((l) => l.trim()) ?? '')?.[1] ?? '';
     out.push(`${indent}${id}/${field}: ${value}`);
     return out;
+  });
+}
+
+/** Puts a pin token back to its name, dropping a second copy of the same pin. */
+function dropUnderside(value: string, base: string): string {
+  const under = `${base}_`;
+  let seen = false;
+  let out = '';
+  for (const t of value.split(/(\s+|,)/)) {
+    if (t !== base && t !== under) {
+      out += t;
+      continue;
+    }
+    if (seen) continue;
+    seen = true;
+    out += base;
+  }
+  return out.replace(/[ \t]{2,}/g, ' ').replace(/\s+,/g, ',').replace(/,\s*,/g, ',').replace(/^[ \t,]+|[ \t,]+$/g, '');
+}
+
+/** Rewrites one exit pin, keeping the first side when both faces were named. */
+function renameExitPin(value: string, from: string, to: string): string {
+  const order: string[] = [];
+  const map = new Map<string, string>();
+  for (const part of value.split(',')) {
+    const [p, s] = part.trim().split(/\s+/);
+    if (!p || !s) continue;
+    const pin = p === from ? to : p;
+    if (!map.has(pin)) order.push(pin);
+    if (p === from || !map.has(pin)) map.set(pin, s);
+  }
+  return order.map((p) => `${p} ${map.get(p)}`).join(', ');
+}
+
+/**
+ * Which end of a through pin this one wire plugs into. The pin keeps its name.
+ * A stored `owner.pin_` on this net is put back to `owner.pin`. The hole and any other net stay as they are.
+ */
+export function setNetPinFace(doc: OutlineFoldDoc, name: string, pin: string, face: 'top' | 'bottom'): boolean {
+  const base = pin.endsWith('_') ? pin.slice(0, -1) : pin;
+  if (!base) return false;
+  const under = `${base}_`;
+  return withData(doc, (lines) => {
+    const out = lines.map((l) => {
+      const m = FIELD_LINE.exec(l);
+      if (!m || m[2] !== name) return l;
+      const field = m[3]!.toLowerCase();
+      const value = field === 'pins' ? dropUnderside(m[4]!, base) : field === 'exit' ? renameExitPin(m[4]!, under, base) : m[4]!;
+      if (value === m[4]) return l;
+      return `${m[1]}net.${name}/${m[3]}: ${value}`;
+    });
+    const order: string[] = [];
+    const map = new Map<string, 'top' | 'bottom'>();
+    const line = linesOf(out, name).filter((x) => x.m![3]!.toLowerCase() === 'face').at(-1);
+    if (line) {
+      for (const part of line.m![4]!.split(',')) {
+        const [p, s] = part.trim().split(/\s+/);
+        const side = s?.toLowerCase();
+        if (!p || (side !== 'top' && side !== 'bottom') || map.has(p)) continue;
+        order.push(p);
+        map.set(p, side);
+      }
+    }
+    if (face === 'bottom') {
+      if (!map.has(base)) order.push(base);
+      map.set(base, 'bottom');
+    } else {
+      map.delete(base);
+      const at = order.indexOf(base);
+      if (at >= 0) order.splice(at, 1);
+    }
+    const value = order.filter((p) => map.has(p)).map((p) => `${p} ${map.get(p)}`).join(', ');
+    return setField(out, name, 'face', value || null);
   });
 }
 

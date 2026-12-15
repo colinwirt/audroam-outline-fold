@@ -115,7 +115,13 @@ export function readNets(data: DataFields): PinWire[] {
     if (pins.length < 2 && !rec.bus) continue;
     const route = routeOf(rec);
     const exits = exitsOf(rec, pins);
-    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins, ...(route ? { route } : {}), ...(exits ? { exits } : {}), ...(pins.some((pin) => pin.endsWith('_')) ? { underside: true as const } : {}) });
+    const bottoms = new Set<string>();
+    for (const part of (rec.face ?? '').split(',')) {
+      const [pin, side] = part.trim().split(/\s+/);
+      if (pin && side?.toLowerCase() === 'bottom') bottoms.add(pin);
+    }
+    const underside = pins.some((pin) => pin.endsWith('_') || bottoms.has(pin) || bottoms.has(pin.replace(/_+$/, '')));
+    out.push({ net: m[1]!, colour: (rec.colour ?? '').trim().toLowerCase(), pins, ...(route ? { route } : {}), ...(exits ? { exits } : {}), ...(underside ? { underside: true as const } : {}) });
   }
   return out;
 }
@@ -181,8 +187,13 @@ export function pinWireDiagnostics(data: DataFields, doc?: Pick<OutlineFoldDoc, 
     for (const pin of (rec.pins ?? '').split(/[\s,]+/).filter(Boolean)) {
       const dot = pin.lastIndexOf('.');
       if (dot < 1) continue;
-      const face = pin.endsWith('_') ? 'bottom' : 'top';
-      const key = pin.slice(0, dot) + '.' + pin.slice(dot + 1).replace(/_$/, '') + ':' + face;
+      const bare = pin.endsWith('_') ? pin.slice(0, -1) : pin;
+      const namedBottom = (rec.face ?? '').split(',').some((part) => {
+        const [p, side] = part.trim().split(/\s+/);
+        return side?.toLowerCase() === 'bottom' && (p === pin || p === bare);
+      });
+      const face = pin.endsWith('_') || namedBottom ? 'bottom' : 'top';
+      const key = bare.slice(0, bare.lastIndexOf('.')) + '.' + bare.slice(bare.lastIndexOf('.') + 1) + ':' + face;
       const nets = faceNets.get(key) ?? [];
       if (!nets.includes(net)) nets.push(net);
       faceNets.set(key, nets);
@@ -276,7 +287,8 @@ function expandedNetPins(doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data: D
     if (!pinout) continue;
     const box = layoutPinBox(pinout.model, pinBoxOptions(node, pinout.model, data));
     if (box.mode !== 'grid') continue;
-    const cell = parseCellAddress(pinName);
+    const named = box.pins.some((pin) => pin.name === pinName);
+    const cell = named ? null : parseCellAddress(pinName);
     if (cell) {
       for (const pin of box.pins) {
         const col = Math.round((pin.x - PIN_GAP) / (pin.w + PIN_GAP)) + 1;
@@ -546,9 +558,17 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
       const y = above ? top : bottom;
       const startY = above ? p.cell.y : p.cell.y + p.cell.h;
       const outside = vx < p.grid.x - 0.5 || vx > p.grid.x + p.grid.w + 0.5;
-      if (!outside) return [{ x: cx, y: startY }, { x: cx, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
-      const sideX = vx > p.grid.x ? p.grid.x + p.grid.w + ROW_GAP : p.grid.x - ROW_GAP;
-      return [{ x: cx, y: startY }, { x: cx, y: gy }, { x: sideX, y: gy }, { x: vx, y: gy }, { x: vx, y }, { x: outX, y }];
+      const gridSide = vx > p.grid.x ? p.grid.x + p.grid.w + ROW_GAP : p.grid.x - ROW_GAP;
+      const out = STUB + lane * LANE;
+      const pillSide = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
+      // Stay in the column gap until the top of the grid, then leave beside the pill.
+      const cutsCaption = above && vx > pill.x + 0.5 && vx < pill.x + pill.w - 0.5 && y < p.grid.y - 0.5;
+      const pts: Pt[] = [{ x: cx, y: startY }, { x: cx, y: gy }];
+      if (outside) pts.push({ x: gridSide, y: gy });
+      pts.push({ x: vx, y: gy });
+      if (cutsCaption) pts.push({ x: vx, y: p.grid.y }, { x: pillSide, y: p.grid.y }, { x: pillSide, y }, { x: outX, y });
+      else pts.push({ x: vx, y }, { x: outX, y });
+      return pts;
     }
     if (kind === null && onOuterColumn(p, facing)) {
       const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
@@ -673,47 +693,107 @@ interface Routed {
   points: Pt[];
 }
 
+const LINK_THICK = 8;
+const LINK_TUCK = 2;
+
+const near = (a: number, b: number) => Math.abs(a - b) < 0.5;
+
+/** A capsule in the gap between two pins that share a row or a column. */
+function linkRect(a: WirePort, b: WirePort): { x: number; y: number; w: number; h: number } | null {
+  const ac = a.cell;
+  const bc = b.cell;
+  const row = near(ac.y, bc.y) && near(ac.h, bc.h);
+  const col = near(ac.x, bc.x) && near(ac.w, bc.w);
+  if (row === col) return null;
+  if (row) {
+    const left = ac.x <= bc.x ? ac : bc;
+    const right = left === ac ? bc : ac;
+    if (right.x < left.x + left.w - 0.5) return null;
+    const x = left.x + left.w - LINK_TUCK;
+    const w = right.x + LINK_TUCK - x;
+    const y = left.y + left.h / 2 - LINK_THICK / 2;
+    return w > LINK_TUCK ? { x, y, w, h: LINK_THICK } : null;
+  }
+  const top = ac.y <= bc.y ? ac : bc;
+  const bot = top === ac ? bc : ac;
+  if (bot.y < top.y + top.h - 0.5) return null;
+  const y = top.y + top.h - LINK_TUCK;
+  const h = bot.y + LINK_TUCK - y;
+  const x = top.x + top.w / 2 - LINK_THICK / 2;
+  return h > LINK_TUCK ? { x, y, w: LINK_THICK, h } : null;
+}
+
+function liesBetween(a: WirePort, b: WirePort, mid: WirePort): boolean {
+  const row = near(a.cell.y, b.cell.y) && near(a.cell.y, mid.cell.y);
+  const col = near(a.cell.x, b.cell.x) && near(a.cell.x, mid.cell.x);
+  if (row === col) return false;
+  if (row) {
+    const x1 = Math.min(a.cell.x, b.cell.x);
+    const x2 = Math.max(a.cell.x, b.cell.x);
+    return mid.cell.x > x1 + 0.5 && mid.cell.x < x2 - 0.5;
+  }
+  const y1 = Math.min(a.cell.y, b.cell.y);
+  const y2 = Math.max(a.cell.y, b.cell.y);
+  return mid.cell.y > y1 + 0.5 && mid.cell.y < y2 - 0.5;
+}
+
+/** One link between each neighbouring pair. A pin in between splits the run. */
+function neighbourLinks(list: readonly WirePort[]): { x: number; y: number; w: number; h: number }[] {
+  const out: { x: number; y: number; w: number; h: number }[] = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) {
+      const a = list[i]!;
+      const b = list[j]!;
+      if (list.some((p, k) => k !== i && k !== j && liesBetween(a, b, p))) continue;
+      const rect = linkRect(a, b);
+      if (rect) out.push(rect);
+    }
+  }
+  return out;
+}
+
 /**
- * A thick stripboard-style band. An explicit `net.<name>/bus` range fills that rectangle.
- * Grid pins of one net on one board fill only their own cells, so an L of pins stays an L
- * instead of the box around them.
+ * Links between pins that share a net. An explicit `net.<name>/bus` range joins the pins
+ * in that run. Grid pins of one net on one board join their neighbours in the same row or
+ * column. The link sits in the gap, so the pin name stays visible.
  */
 export function pinBusBandsSvg(buses: readonly PinBus[], ports: ReadonlyMap<string, WirePort>, wires: readonly PinWire[] = []): string {
   if (!buses.length && !wires.length) return '';
   const parts: string[] = [];
   const seen = new Set<string>();
-  const paint = (net: string, colour: string, cell: { x: number; y: number; w: number; h: number }) => {
-    const key = [net, Math.round(cell.x), Math.round(cell.y), Math.round(cell.w), Math.round(cell.h)].join(':');
+  const paint = (net: string, colour: string, blob: { x: number; y: number; w: number; h: number }) => {
+    const key = [net, Math.round(blob.x), Math.round(blob.y), Math.round(blob.w), Math.round(blob.h)].join(':');
     if (seen.has(key)) return;
     seen.add(key);
     parts.push(
       `<rect class="map-pin-bus" data-net="${escXml(net)}" data-colour="${escXml(colour)}"` +
-      ` x="${fmt(cell.x)}" y="${fmt(cell.y)}" width="${fmt(cell.w)}" height="${fmt(cell.h)}"` +
-      ` rx="${Math.min(4, cell.h / 3)}" style="fill:${wireStroke(colour)}"/>`,
+      ` x="${fmt(blob.x)}" y="${fmt(blob.y)}" width="${fmt(blob.w)}" height="${fmt(blob.h)}"` +
+      ` rx="${fmt(Math.min(blob.w, blob.h) / 2)}" style="fill:${wireStroke(colour)}"/>`,
     );
   };
   for (const wire of wires) {
     if (!wire.net) continue;
     const onPill = new Map<string, WirePort[]>();
     for (const anchor of wire.pins) {
-      const p = ports.get(anchor);
+      const p = portFor(ports, anchor);
       if (!p || p.side !== 'grid') continue;
       const k = [Math.round(p.pill.x), Math.round(p.pill.y), Math.round(p.pill.w), Math.round(p.pill.h)].join(':');
       onPill.set(k, [...(onPill.get(k) ?? []), p]);
     }
     for (const list of onPill.values()) {
-      if (list.length < 2) continue;
-      for (const p of list) paint(wire.net, wire.colour, p.cell);
+      for (const blob of neighbourLinks(list)) paint(wire.net, wire.colour, blob);
     }
   }
   for (const bus of buses) {
+    const inRange: WirePort[] = [];
     for (const p of ports.values()) {
       if (!p.anchor.startsWith(bus.owner + '.')) continue;
       const col = Math.round((p.cell.x - p.grid.x - PIN_GAP) / (p.cell.w + PIN_GAP)) + 1;
       const row = Math.round((p.cell.y - p.grid.y - PIN_GAP) / (PIN_CELL_H + PIN_GAP)) + 1;
       if (!inBusRange(col, row, bus.from, bus.to)) continue;
-      paint(bus.net, bus.colour, p.cell);
+      inRange.push(p);
     }
+    for (const blob of neighbourLinks(inRange)) paint(bus.net, bus.colour, blob);
   }
   return parts.length ? '<g class="map-pin-buses" pointer-events="none">' + parts.join('') + '</g>' : '';
 }
@@ -858,14 +938,23 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
   return parts.join('');
 }
 
+/** The drawn port for a pin token. `owner.pin_` is the underside of the same hole as `owner.pin`. */
+function portFor(ports: ReadonlyMap<string, WirePort>, token: string): WirePort | undefined {
+  const hit = ports.get(token);
+  if (hit) return hit;
+  if (!token.endsWith('_')) return undefined;
+  const base = ports.get(token.slice(0, -1));
+  return base ? { ...base, anchor: token } : undefined;
+}
+
 function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, WirePort>, pills: readonly Rect[], handles: readonly Pt[] = []): { routed: Routed[]; room: WireRoom } | null {
   const lefts = [...new Set([...ports.values()].map((p) => Math.round(p.pill.x)))].sort((a, b) => a - b);
   const colOf = (p: WirePort) => lefts.indexOf(Math.round(p.pill.x));
   const segments: Segment[] = [];
   for (const wire of wires) {
     for (let i = 0; i + 1 < wire.pins.length; i++) {
-      let a = ports.get(wire.pins[i]!);
-      let b = ports.get(wire.pins[i + 1]!);
+      let a = portFor(ports, wire.pins[i]!);
+      let b = portFor(ports, wire.pins[i + 1]!);
       if (!a || !b || samePill(a.pill, b.pill)) continue;
       if (colOf(a) > colOf(b)) [a, b] = [b, a];
       const back = colOf(a) === colOf(b) && sentLeft(wire, a, b);
@@ -983,14 +1072,19 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       points.push({ x: x1, y: ya }, { x: x1, y: yb });
     } else {
       const between = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
-      const span = [...between, s.a.pill, s.b.pill];
       const side = sideOf[i] ?? bypassSide(s, ya, yb, between);
       const k = bypassRank(i, side);
       const y = nearestPass(side, ya, yb, between, k);
-      for (const p of span) {
+      const overlapsX = (a: Rect, b: Rect) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5;
+      for (const p of between) {
         const h = haloOf(p);
-        if (y < p.y) h.top = Math.max(h.top, p.y - y);
-        if (y > p.y + p.h) h.bottom = Math.max(h.bottom, y - (p.y + p.h));
+        if (y < p.y - 0.5) {
+          const blocked = between.some((q) => q !== p && overlapsX(q, p) && q.y + q.h <= p.y + 0.5 && q.y + q.h > y + 0.5);
+          if (!blocked) h.top = Math.max(h.top, p.y - y);
+        } else if (y > p.y + p.h + 0.5) {
+          const blocked = between.some((q) => q !== p && overlapsX(q, p) && q.y >= p.y + p.h - 0.5 && q.y < y - 0.5);
+          if (!blocked) h.bottom = Math.max(h.bottom, y - (p.y + p.h));
+        }
       }
       points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
     }
