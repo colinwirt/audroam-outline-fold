@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.33 — 2026-12-16
+
+An east pin whose other end is to its left leaves that way. The wires take their own lanes instead of stacking on the far side of the board.
+
+A wire that is already clear of a board does not push that board by the distance between them.
+
 ## 0.7.32 — 2026-12-16
 
 A wire that skips a column leaves clearance only on the board next to it. Boards further down that column keep their ordinary gap.

@@ -501,6 +501,21 @@ function crossesRows(p: WirePort, kind: Exit): boolean {
   return p.side === 'grid' && ((kind === 'up' && !isTopRow(p)) || (kind === 'down' && !isBottomRow(p)));
 }
 
+/**
+ * An east or west pin leaves on the side the wire is going. When that side is its own
+ * port, it steps straight out. When the port faces the other way, it climbs the gap
+ * above or below its cell and crosses to the side it is going, so it does not stick
+ * out the far side on top of the other wires.
+ */
+function edgeLead(p: WirePort, facing: Facing, kind: Exit, out: number, top: number, bottom: number, outX: number, start: Pt): Pt[] {
+  const portSide: Facing = p.side === 'e' ? 'r' : 'l';
+  const y = kind === 'up' ? top : bottom;
+  const sideX = facing === 'r' ? p.pill.x + p.pill.w + out : p.pill.x - out;
+  if (portSide === facing) return [start, { x: sideX, y: p.y }, { x: sideX, y }, { x: outX, y }];
+  const gapY = kind === 'up' ? p.cell.y - ROW_GAP : p.cell.y + p.cell.h + ROW_GAP;
+  return [start, { x: p.x, y: gapY }, { x: sideX, y: gapY }, { x: sideX, y }, { x: outX, y }];
+}
+
 /** Rise to the lane above the pill. A pin under the caption goes out to the pill side first. */
 function riseClear(p: WirePort, facing: Facing, lane: number, top: number, outX: number, x: number, y: number): Pt[] {
   const pill = p.pill;
@@ -540,10 +555,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     const own = (kind === 'up' && p.side === 'n') || (kind === 'down' && p.side === 's');
     if (own) return p.side === 'n' ? riseClear(p, facing, lane, y, outX, start.x, start.y) : [start, { x: p.x, y }, { x: outX, y }];
     const out = STUB + lane * LANE;
-    if (p.side === 'e' || p.side === 'w') {
-      const edge = p.side === 'e' ? pill.x + pill.w + out : pill.x - out;
-      return [start, { x: edge, y: p.y }, { x: edge, y }, { x: outX, y }];
-    }
+    if (p.side === 'e' || p.side === 'w') return edgeLead(p, facing, kind, out, top, bottom, outX, start);
     const near = p.side === 'n' ? pill.y - out : pill.y + pill.h + out;
     const side = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
     if (p.side === 'n' && start.y > pill.y + 6) return [start, { x: side, y: start.y }, { x: side, y }, { x: outX, y }];
@@ -579,10 +591,9 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     const gy = p.cell.y - ROW_GAP;
     return [{ x: cx, y: p.cell.y }, { x: cx, y: gy }, { x: outX, y: gy }];
   }
-  if (kind === 'up' && (p.side === 'n' || (p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
-    if (p.side === 'n') return riseClear(p, facing, lane, top, outX, start.x, start.y);
-    const edge = p.side === 'e' ? pill.x + pill.w + STUB : pill.x - STUB;
-    return [start, { x: edge, y: p.y }, { x: edge, y: top }, { x: outX, y: top }];
+  if (kind === 'up' && p.side === 'n') return riseClear(p, facing, lane, top, outX, start.x, start.y);
+  if (kind === 'up' && ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
+    return edgeLead(p, facing, kind, STUB + lane * LANE, top, bottom, outX, start);
   }
   if (kind === 'down') return [start, { x: p.x, y: bottom }, { x: outX, y: bottom }];
   return [start, { x: outX, y: p.y }];
@@ -1076,14 +1087,18 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       const k = bypassRank(i, side);
       const y = nearestPass(side, ya, yb, between, k);
       const overlapsX = (a: Rect, b: Rect) => a.x < b.x + b.w - 0.5 && b.x < a.x + a.w - 0.5;
+      // Only the board the run actually passes keeps clearance. A run already far from a board does not push that board by the whole distance.
+      const nearWire = STUB + (k + 1) * LANE + LABEL_H;
       for (const p of between) {
         const h = haloOf(p);
         if (y < p.y - 0.5) {
+          const dist = p.y - y;
           const blocked = between.some((q) => q !== p && overlapsX(q, p) && q.y + q.h <= p.y + 0.5 && q.y + q.h > y + 0.5);
-          if (!blocked) h.top = Math.max(h.top, p.y - y);
+          if (!blocked && dist <= nearWire) h.top = Math.max(h.top, dist);
         } else if (y > p.y + p.h + 0.5) {
+          const dist = y - (p.y + p.h);
           const blocked = between.some((q) => q !== p && overlapsX(q, p) && q.y >= p.y + p.h - 0.5 && q.y < y - 0.5);
-          if (!blocked) h.bottom = Math.max(h.bottom, y - (p.y + p.h));
+          if (!blocked && dist <= nearWire) h.bottom = Math.max(h.bottom, dist);
         }
       }
       points.push({ x: x1, y: ya }, { x: x1, y }, { x: x2, y }, { x: x2, y: yb });
