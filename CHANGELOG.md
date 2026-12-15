@@ -12,6 +12,8 @@ A pin on the right or left leaves on that side and crosses clear of the pin labe
 
 A wire that is already clear of a board does not push that board by the distance between them.
 
+A row of boards sits under the row above it. A deep branch off to the right does not leave a gap between those rows.
+
 ## 0.7.32 — 2026-12-16
 
 A wire that skips a column leaves clearance only on the board next to it. Boards further down that column keep their ordinary gap.

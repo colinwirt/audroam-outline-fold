@@ -1627,6 +1627,30 @@ export function autoPackPositions(
     return Math.max(base, protrude + CLOUD_OUTER);
   }
 
+  // Move a subtree up through empty space until a board meets one in its own column.
+  function raiseIntoOpenRows(fromFrame: number, known: Set<string>, floorY: number, minGap: number): number {
+    let slack = Infinity;
+    for (let i = fromFrame; i < frames.length; i++) {
+      const f = frames[i]!;
+      const band = bandOf.get(f.key) ?? { top: 0, bottom: 0 };
+      const topEdge = f.pill.y - band.top;
+      slack = Math.min(slack, topEdge - floorY);
+      for (let j = 0; j < fromFrame; j++) {
+        const q = frames[j]!;
+        const qb = bandOf.get(q.key) ?? { top: 0, bottom: 0 };
+        const xHit = f.pill.x < q.pill.x + q.pill.w - 0.5 && q.pill.x < f.pill.x + f.pill.w - 0.5;
+        if (!xHit) continue;
+        slack = Math.min(slack, topEdge - (q.pill.y + q.pill.h + qb.bottom + minGap));
+      }
+    }
+    if (!Number.isFinite(slack) || slack <= 0.5) return 0;
+    for (const k of Object.keys(positions)) {
+      if (!known.has(k)) positions[k]!.y -= slack;
+    }
+    for (let i = fromFrame; i < frames.length; i++) frames[i]!.pill.y -= slack;
+    return slack;
+  }
+
   function layoutSubtree(n: OutlineNode, groupLeft: number, top: number, depth: number): number {
     const key = keyOf(n);
     const code = codes.get(n) === true;
@@ -1664,14 +1688,19 @@ export function autoPackPositions(
     const seen = new Set(Object.keys(positions));
     const seenFrames = frames.length;
     for (let i = 0; i < kids.length; i++) {
-      const ch = layoutSubtree(kids[i]!, childGroupLeft, y, childDepth);
-      y += ch;
-      // TL5: two consecutive time leaves under one parent stack 6 px apart.
-      // A cloud outline needs room beyond that, or it lands on the next pill.
-      if (i < kids.length - 1) {
-        const base = timeLeafKind(kids[i]) && timeLeafKind(kids[i + 1]) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
-        y += stackGap(kids[i]!, kids[i + 1]!, childDepth, base);
+      let minGap = 0;
+      if (i > 0) {
+        // TL5: two consecutive time leaves under one parent stack 6 px apart.
+        // A cloud outline needs room beyond that, or it lands on the next pill.
+        const base = timeLeafKind(kids[i - 1]) && timeLeafKind(kids[i]) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
+        minGap = stackGap(kids[i - 1]!, kids[i]!, childDepth, base);
+        y += minGap;
       }
+      const known = new Set(Object.keys(positions));
+      const fromFrame = frames.length;
+      const ch = layoutSubtree(kids[i]!, childGroupLeft, y, childDepth);
+      const rose = raiseIntoOpenRows(fromFrame, known, innerTop, i > 0 ? minGap : gapY);
+      y += ch - rose;
     }
     const stackH = y - innerTop;
     // A pill taller than its child stack used to stay centred on the stack
