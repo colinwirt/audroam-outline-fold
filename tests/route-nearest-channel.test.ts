@@ -219,7 +219,7 @@ describe('wires that share a column gap or the lanes over a board', () => {
     expect(crossingsBetween(points(svg, 'one'), points(svg, 'two'))).toBe(0);
   });
 
-  it('runs over one board that leave for opposite gaps take different lanes where they overlap', () => {
+  it('top-row pins leave toward their own gap instead of over the board', () => {
     const W: Rect = { x: 0, y: 40, w: 100, h: 60 };
     const M: Rect = { x: 300, y: 40, w: 200, h: 80 };
     const MG: Rect = { x: 310, y: 60, w: 180, h: 44 };
@@ -232,9 +232,10 @@ describe('wires that share a column gap or the lanes over a board', () => {
       ['m.r', gridPort('m.r', M, MG, { x: 320, y: 84, w: 40, h: 16 })],
     ]);
     const svg = pinWiresSvg([net('east', 'red', ['m.p', 'e.i']), net('west', 'blue', ['w.i', 'm.q'])], ps, [W, M, E]);
-    const top = (name: string) => points(svg, name).filter((p) => p.y < M.y).map((p) => p.y);
-    expect(Math.min(...top('east'))).not.toBe(Math.min(...top('west')));
-    expect(crossingsBetween(points(svg, 'east'), points(svg, 'west'))).toBeLessThanOrEqual(1);
+    const over = (name: string) => points(svg, name).filter((p) => p.y < M.y);
+    expect(over('east')).toEqual([]);
+    expect(over('west')).toEqual([]);
+    expect(crossingsBetween(points(svg, 'east'), points(svg, 'west'))).toBe(0);
   });
 
   it('two wires that would share a cell gap run at least a lane apart, outside that gap', () => {

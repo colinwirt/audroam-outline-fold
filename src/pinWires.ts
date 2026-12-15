@@ -396,6 +396,7 @@ function onOuterColumn(p: WirePort, facing: Facing): boolean {
 /**
  * Whether a pin leaves over the top or under the bottom of its pill, or straight out of
  * its side. A net with `route` set sends every pin of the net the way it names.
+ * On Auto, a grid pin leaves toward the other pin, including one in the top or bottom row.
  */
 function exitOf(p: WirePort, facing: Facing, route?: BypassSide): Exit {
   if (route) return route === 'top' ? 'up' : 'down';
@@ -403,9 +404,6 @@ function exitOf(p: WirePort, facing: Facing, route?: BypassSide): Exit {
   if (p.side === 's') return 'down';
   if (p.side === 'e') return facing === 'r' ? null : 'up';
   if (p.side === 'w') return facing === 'l' ? null : 'up';
-  if (onOuterColumn(p, facing)) return null;
-  if (p.cell.y <= p.grid.y + 6) return 'up';
-  if (p.cell.y + p.cell.h >= p.grid.y + p.grid.h - 6) return 'down';
   return null;
 }
 

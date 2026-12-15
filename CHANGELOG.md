@@ -4,6 +4,8 @@
 
 An east pin whose other end is to its left leaves that way. The wires take their own lanes instead of stacking on the far side of the board.
 
+A grid pin leaves toward the other pin, including one in the top row. It does not loop over the board.
+
 A wire that is already clear of a board does not push that board by the distance between them.
 
 ## 0.7.32 — 2026-12-16
