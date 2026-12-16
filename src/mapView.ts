@@ -200,9 +200,9 @@ import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.j
 import { pinBusBandsSvg, pinWarningsFor, pinWireRoom, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
 import { type PackedCircuit } from './circuitPack.js';
 import { readDataFields } from './dataBlock.js';
+import { readNetRecords } from './netEdits.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
-import { readNetRecords } from './netEdits.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -1803,11 +1803,21 @@ export function autoPackPositions(
         y = span.bottom;
       }
       const stackH = y - innerTop;
-      const shift = b.h > stackH ? (b.h - stackH) / 2 : 0;
+      // Sit on the child boards. Their wire lanes stay in the stack height, so a lane
+      // under one board does not slide the board beside it off its pins.
+      let pillTop = Infinity;
+      let pillBot = -Infinity;
+      for (let i = from; i < places.length; i++) {
+        const p = places[i]!;
+        pillTop = Math.min(pillTop, p.y);
+        pillBot = Math.max(pillBot, p.y + p.h);
+      }
+      const pillH = Math.max(0, pillBot - pillTop);
+      const shift = b.h > pillH ? (b.h - pillH) / 2 : 0;
       if (shift) {
         for (let i = from; i < places.length; i++) places[i]!.y += shift;
       }
-      const py = innerTop + shift + stackH / 2;
+      const py = (Number.isFinite(pillTop) ? pillTop : innerTop) + shift + pillH / 2;
       places.push({ id: b.id, x: left, y: py - b.h / 2, w: b.w, h: b.h, col, row: 0 });
       return { top, bottom: innerTop + Math.max(stackH, b.h) + b.bandBottom, right };
     };
@@ -6794,7 +6804,7 @@ export function createMapView(
             code: childCode,
           });
           // Starts past the fold handle, not under it.
-          edges.push({
+          if (!(size.pinBox && cs.pinBox)) edges.push({
             d: childConnectorPath(
               { x: pos.x, y: pos.y, w: size.w, foldSlot: size.foldSlot },
               { x: cpos.x, y: cpos.y, w: cs.w },
@@ -6813,6 +6823,35 @@ export function createMapView(
     const edgeSvg =
       (casing ? edges.map((e) => mapEdgeCasingSvg(e.d)).join('') : '') +
       edges.map((e) => mapEdgeSvg(e.d, { timeLeaf: e.timeLeaf, colour: e.colour })).join('');
+    const pinBoards = nodes.filter((n) => n.pinBox);
+    let circuitSvg = '';
+    if (pinBoards.length) {
+      let x0 = Infinity;
+      let y0 = Infinity;
+      let x1 = -Infinity;
+      let y1 = -Infinity;
+      for (const b of pinBoards) {
+        const left = b.pos.x - b.w / 2;
+        const top = b.pos.y - b.h / 2;
+        x0 = Math.min(x0, left);
+        y0 = Math.min(y0, top);
+        x1 = Math.max(x1, left + b.w);
+        y1 = Math.max(y1, top + b.h);
+      }
+      const pad = 18;
+      circuitSvg = `<rect class="map-circuit-canvas" x="${x0 - pad}" y="${y0 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="22"/>`;
+    }
+    const pinSeats = new Map<string, Set<'top' | 'pad' | 'bottom'>>();
+    for (const rec of readNetRecords(doc)) {
+      for (const pin of rec.pins) {
+        const base = pin.endsWith('_') ? pin.slice(0, -1) : pin;
+        const face = rec.faces[base];
+        const seat = pin.endsWith('_') || face === 'bottom' ? 'bottom' : face === 'pad' ? 'pad' : 'top';
+        const have = pinSeats.get(base) ?? new Set<'top' | 'pad' | 'bottom'>();
+        have.add(seat);
+        pinSeats.set(base, have);
+      }
+    }
     const nodeSvg = nodes
       .map(
         ({
@@ -6868,15 +6907,18 @@ export function createMapView(
             timeLeaf,
             color: branchColour.get(n)?.c,
             colorFill: branchColour.get(n)?.fill,
-          });
+          }) + (pinBox ? ' is-circuit-board' : '');
           const colourName = !timeLeaf ? resolveColour(branchColour.get(n)?.c) : null;
           const foldCx = foldHandleGeometry(boxRight, foldSlot).cx;
-          const foldHit = foldable
+          const foldHit = foldable && !pinBox
             ? `<rect class="map-fold-hit" x="${foldCx - 16}" y="${pos.y - 16}" width="32" height="32" fill="transparent" cursor="pointer"/>`
             : '';
           const hiddenCount = col ? n.children?.length ?? 0 : 0;
-          const foldChrome = foldable
+          const foldChrome = foldable && !pinBox
             ? foldChromeSvg(boxRight, pos.y, !!col, foldSlot, { casing, hiddenCount })
+            : '';
+          const boardId = pinBox && n.writtenId
+            ? `<text class="map-board-id" x="${x + 10}" y="${y + 14}">${esc(n.writtenId)}</text>`
             : '';
           // 0.4.12: shared with region pills (taskLeadSvg); y anchor is the pill centre.
           const taskLead0 = task != null ? taskLeadSvg(task, { x, y, h, cy: textCentreY, hitCy: pos.y, lead: taskLead }) : '';
@@ -6958,12 +7000,13 @@ export function createMapView(
       ${timeLeaf ? timeLeafDots(multiLineText(lines, captionX, textCentreY, textW, richLines, fontPx, 400)) : multiLineText(lines, captionX, textCentreY, textW, richLines, fontPx, 400)}
       ${moreChrome}
       ${chipSvg}
+      ${boardId}
       ${foldChrome}
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
-      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc), doc) : [] }) : ''}
+      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc), doc) : [], seats: pinSeats }) : ''}
       ${pinBox && n.writtenId ? pinPortsMarkup(pinBox, n.writtenId, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD) : ''}
-      ${timeLeaf ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
+      ${timeLeaf || pinBox ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;
         },
       )
@@ -7033,6 +7076,7 @@ export function createMapView(
         <rect x="0" y="0" width="${vb.w}" height="${vb.h}" fill="var(--map-bg)" opacity="0"/>
         ${cloudLayer}
         ${regionLayer}
+        ${circuitSvg}
         ${edgeSvg}
         ${nodeSvg}
       </g>

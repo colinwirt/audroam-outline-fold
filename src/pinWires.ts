@@ -188,11 +188,12 @@ export function pinWireDiagnostics(data: DataFields, doc?: Pick<OutlineFoldDoc, 
       const dot = pin.lastIndexOf('.');
       if (dot < 1) continue;
       const bare = pin.endsWith('_') ? pin.slice(0, -1) : pin;
-      const namedBottom = (rec.face ?? '').split(',').some((part) => {
+      let named: string | undefined;
+      for (const part of (rec.face ?? '').split(',')) {
         const [p, side] = part.trim().split(/\s+/);
-        return side?.toLowerCase() === 'bottom' && (p === pin || p === bare);
-      });
-      const face = pin.endsWith('_') || namedBottom ? 'bottom' : 'top';
+        if (p === pin || p === bare) named = side?.toLowerCase();
+      }
+      const face = pin.endsWith('_') || named === 'bottom' ? 'bottom' : named === 'pad' ? 'pad' : 'top';
       const key = bare.slice(0, bare.lastIndexOf('.')) + '.' + bare.slice(bare.lastIndexOf('.') + 1) + ':' + face;
       const nets = faceNets.get(key) ?? [];
       if (!nets.includes(net)) nets.push(net);
@@ -436,8 +437,8 @@ interface EndPlan {
 /**
  * How one end leaves, with its exit hint applied. Up and down send it over or under its
  * board. A side hint toward the gap leaves straight out when nothing is in the way; any
- * other side hint leaves the cell that way and goes round its board, by the net's route
- * or else the nearer of top and bottom.
+ * other side hint leaves that way and goes round its board, by the net's route or else
+ * the nearer of top and bottom.
  */
 function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wire: PinWire): EndPlan {
   const hint = wire.exits?.[p.anchor];
@@ -446,7 +447,7 @@ function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wir
   const side: Facing = hint === 'right' ? 'r' : 'l';
   if (side === facing && facesChannel(p, facing)) return {};
   const round = wire.route ?? (p.y < p.pill.y + p.pill.h / 2 ? 'top' : 'bottom');
-  return p.side === 'grid' ? { route: round, leave: side } : { route: round };
+  return { route: round, leave: side };
 }
 
 const columnFaceA = (s: Segment): Facing => (s.back ? 'l' : 'r');
@@ -542,6 +543,17 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
   const bottom = pill.y + pill.h + STUB + lane * LANE;
   const kind = exitOf(p, facing, route);
   const start = { x: p.x, y: p.y };
+  if (leave && kind && (p.side === 'e' || p.side === 'w')) {
+    const y = kind === 'up' ? top : bottom;
+    const out = STUB + lane * LANE;
+    const portSide: Facing = p.side === 'e' ? 'r' : 'l';
+    const leaveX = leave === 'r' ? pill.x + pill.w + out : pill.x - out;
+    if (leave === portSide) return [start, { x: leaveX, y: p.y }, { x: leaveX, y }, { x: outX, y }];
+    // Come back one lane further out. A there-and-back on one line is drawn straight,
+    // so the named side would disappear.
+    const past = kind === 'down' ? y + LANE : y - LANE;
+    return [start, { x: p.x, y }, { x: leaveX, y }, { x: leaveX, y: past }, { x: outX, y: past }, { x: outX, y }];
+  }
   if (leave && kind && p.side === 'grid') {
     const y = kind === 'up' ? top : bottom;
     const cy = p.cell.y + p.cell.h / 2;

@@ -666,7 +666,7 @@ const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').rep
  * `map-jump-hit` chip for its first target, so the Map's jump click handles it.
  * `hot` marks a pin a jump has just landed on.
  */
-export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner?: string | null; hot?: string | null; warnings?: TagDiagnostic[] } = {}): string {
+export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner?: string | null; hot?: string | null; warnings?: TagDiagnostic[]; seats?: ReadonlyMap<string, ReadonlySet<'top' | 'pad' | 'bottom'>> } = {}): string {
   const parts: string[] = [];
   const warnings = [...box.diagnostics];
   for (const w of opts.warnings ?? []) if (!warnings.some((d) => d.message === w.message)) warnings.push(w);
@@ -698,7 +698,18 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
     const colourLine = p.colourShow === 'active' && p.colour
       ? `<text class="map-pin-colour" x="${labelX}" y="${p.y + p.h - 1.5}" text-anchor="middle">${escXml(p.colour)}</text>`
       : '';
-    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>${colourLine}`;
+    const rail = p.side === 'grid' ? 12 : 0;
+    const used = anchor ? opts.seats?.get(anchor) : undefined;
+    const bands = rail
+      ? (['top', 'pad', 'bottom'] as const).map((seat, i) => {
+          const by = p.y + (p.h / 3) * i;
+          const mark = seat === 'top' ? '^' : seat === 'pad' ? '−' : 'v';
+          const on = used?.has(seat) ? ' is-used' : '';
+          return `<rect class="map-pin-seat${on}" data-pin-seat="${seat}" x="${p.x + p.w - rail}" y="${by}" width="${rail}" height="${p.h / 3}" rx="1"/>` +
+            `<text class="map-pin-seat-mark" x="${p.x + p.w - rail / 2}" y="${by + p.h / 3 / 2 + 2.5}" text-anchor="middle">${mark}</text>`;
+        }).join('')
+      : '';
+    const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>${colourLine}${bands}`;
     const attrs = `data-pin="${escXml(p.name)}"${anchor ? ` data-pin-anchor="${escXml(anchor)}"` : ''}${p.cell ? ` data-pin-cell="${escXml(p.cell)}"` : ''}${opts.owner ? ` data-pin-owner="${escXml(opts.owner)}"` : ''}${p.face ? ` data-pin-face="${p.face}"` : ''}${p.colour ? ` data-pin-colour="${escXml(p.colour)}"` : ''}`;
     if (p.jumps.length) {
       parts.push(`<g class="${cls} map-jump-hit" ${attrs} data-jump="${escXml(p.jumps[0]!)}" cursor="pointer"><title>${escXml(tip)}</title>${cell}</g>`);

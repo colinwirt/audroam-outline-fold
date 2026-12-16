@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc } from './types.js';
 import { nodePinout, pinAnchors } from './pinout.js';
 import { readDataFields } from './dataBlock.js';
-import { pinsKeptBesideBus, throughPinAnchors, wireStroke } from './pinWires.js';
+import { throughPinAnchors, wireStroke } from './pinWires.js';
 import {
   WIRE_PALETTE,
   addNet,
@@ -17,6 +17,7 @@ import {
   suggestNetColour,
   suggestNetName,
   type NetRecord,
+  type PinSeat,
 } from './netEdits.js';
 
 export interface NetUiHost {
@@ -57,7 +58,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   if (getComputedStyle(host).position === 'static') host.style.position = 'relative';
   let selected: string | null = null;
   let deleted: { name: string; timer: number } | null = null;
-  let pick: { net: string | null; start: string; pins: string[]; colour: string; bus: boolean } | null = null;
+  let pick: { net: string | null; start: string; pins: string[]; seats: Record<string, PinSeat>; colour: string; bus: boolean } | null = null;
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
     const e = document.createElement(tag);
@@ -179,6 +180,21 @@ export function attachNetUi(h: NetUiHost): NetUi {
     const has = (t: string) => (pins instanceof Set ? pins.has(t) : pins.includes(t));
     const plain = anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
     return has(plain) || has(`${plain}_`);
+  }
+
+  function plainPin(anchor: string): string {
+    return anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
+  }
+
+  function seatOf(rec: NetRecord | null | undefined, anchor: string): PinSeat {
+    const plain = plainPin(anchor);
+    if (anchor.endsWith('_')) return 'bottom';
+    const face = rec?.faces[plain] ?? rec?.faces[anchor];
+    return face === 'bottom' || face === 'pad' ? face : 'top';
+  }
+
+  function asSeat(value: string | null | undefined, fallback: PinSeat): PinSeat {
+    return value === 'top' || value === 'pad' || value === 'bottom' ? value : fallback;
   }
 
   /** The selected net when it already uses this pin, on either face. */
@@ -345,11 +361,21 @@ export function attachNetUi(h: NetUiHost): NetUi {
     if (pick) bannerText.textContent = `Picking · ${pick.pins.length}`;
   }
 
-  function startPick(net: string | null, first: string | null, bus = false): void {
+  function startPick(net: string | null, first: string | null, bus = false, seat?: PinSeat): void {
     if (readOnlyHere()) return;
     forgetDeleted();
     const rec = netOf(net);
-    pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins: rec ? [...rec.pins] : first ? [first] : [], colour: rec?.colour ?? '', bus };
+    const pins = rec ? rec.pins.map(plainPin) : first ? [plainPin(first)] : [];
+    const seats: Record<string, PinSeat> = {};
+    if (rec) {
+      for (const pin of rec.pins) {
+        const plain = plainPin(pin);
+        const face = rec.faces[plain];
+        seats[plain] = pin.endsWith('_') || face === 'bottom' ? 'bottom' : face === 'pad' ? 'pad' : bus ? 'pad' : 'top';
+      }
+    }
+    if (first) seats[plainPin(first)] = seat ?? (bus ? 'pad' : 'top');
+    pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins, seats, colour: rec?.colour ?? '', bus };
     bar.hidden = true;
     pinMenu.hidden = true;
     pinPop.hidden = true;
@@ -373,10 +399,19 @@ export function attachNetUi(h: NetUiHost): NetUi {
         const through = p.bus ? throughPinAnchors(doc, readDataFields(doc), p.pins) : new Set<string>();
         for (const other of readNetRecords(doc)) {
           if (other.name === name) continue;
-          const kept = pinsKeptBesideBus(other.pins, p.pins, through);
+          const kept = other.pins.filter((pin) => {
+            const plain = plainPin(pin);
+            if (!p.pins.includes(plain) && !p.pins.includes(pin)) return true;
+            const taken = p.seats[plain] ?? (p.bus ? 'pad' : 'top');
+            if (seatOf(other, pin) !== taken) return true;
+            return p.bus && (through.has(plain) || through.has(pin));
+          });
           if (kept.length !== other.pins.length && setNetPins(doc, other.name, kept)) any = true;
         }
         if (isNew ? addNet(doc, name, p.pins, colour) : setNetPins(doc, name, p.pins)) any = true;
+        for (const pin of p.pins) {
+          if (setNetPinFace(doc, name, pin, p.seats[pin] ?? (p.bus ? 'pad' : 'top'))) any = true;
+        }
         return any;
       });
       select(name);
@@ -392,11 +427,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return spec && spec.role !== spec.name ? [spec.role, spec.name] : [target.pin];
   }
 
-  function togglePickPin(anchor: string): void {
+  function togglePickPin(anchor: string, seat?: PinSeat): void {
     if (!pick) return;
-    if (pick.pins.includes(anchor)) pick.pins = pick.pins.filter((p) => p !== anchor);
-    else {
-      pick.pins.push(anchor);
+    const plain = plainPin(anchor);
+    const next = seat ?? pick.seats[plain] ?? (pick.bus ? 'pad' : 'top');
+    if (pick.pins.includes(plain) && pick.seats[plain] === next) {
+      pick.pins = pick.pins.filter((p) => p !== plain);
+      delete pick.seats[plain];
+    } else {
+      if (!pick.pins.includes(plain)) pick.pins.push(plain);
+      pick.seats[plain] = next;
     }
     renderBanner();
     styleSelection();
@@ -567,9 +607,46 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   let pinPressedAt = 0;
+  let pinPressedAnchor = '';
+
+  function openSeatPop(anchor: string): void {
+    const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
+    const r = node?.getBoundingClientRect();
+    const hr = host.getBoundingClientRect();
+    popAt = r ? { x: r.left + r.width / 2, y: r.bottom } : { x: hr.left + 24, y: hr.top + 24 };
+    if (!pick) {
+      fillPinPop(anchor);
+      return;
+    }
+    pinPop.replaceChildren();
+    pinPop.hidden = false;
+    placePop();
+    const name = node?.getAttribute('data-pin') ?? anchor.slice(anchor.lastIndexOf('.') + 1);
+    pinPop.append(el('div', 'of-pin-pop-title', name));
+    const row = el('div', 'of-pin-pop-row');
+    row.append(el('span', '', 'On'));
+    const plain = plainPin(anchor);
+    for (const [value, label, tip] of [['top', '^', 'Pin header top'], ['pad', '−', 'PCB or matrix pad'], ['bottom', 'v', 'Pin header bottom']] as const) {
+      const b = popButton(label, pick.pins.includes(plain) && pick.seats[plain] === value, () => {
+        togglePickPin(anchor, value);
+        openSeatPop(anchor);
+      });
+      b.classList.add('of-pin-seat');
+      b.title = tip;
+      row.append(b);
+    }
+    pinPop.append(row);
+  }
 
   function pressPin(anchor: string): void {
     pinPressedAt = performance.now();
+    pinPressedAnchor = anchor;
+    const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
+    if (node?.getAttribute('data-pin-cell')) {
+      openSeatPop(anchor);
+      if (!pick) h.focusAnchor?.(anchor);
+      return;
+    }
     if (pick) {
       togglePickPin(anchor);
       return;
@@ -597,8 +674,12 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (!t || t.closest('.of-net-bar, .of-net-pick, .of-wires-panel, .of-pin-menu')) return;
       const pin = t.closest<SVGGElement>('.map-pin[data-pin-anchor]');
       const wire = t.closest<SVGElement>('.map-pin-wire-hit');
-      if (pin && performance.now() - pinPressedAt < 500) {
+      // A finger press already handled this pin on pointerup. The click that
+      // follows must not run it again. A click on a different pin still counts.
+      const pressed = pin?.getAttribute('data-pin-anchor') ?? '';
+      if (pin && pressed === pinPressedAnchor && performance.now() - pinPressedAt < 500) {
         pinPressedAt = 0;
+        pinPressedAnchor = '';
         e.preventDefault();
         e.stopPropagation();
         return;
@@ -607,7 +688,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
         if (pin) {
           e.preventDefault();
           e.stopPropagation();
-          togglePickPin(pin.getAttribute('data-pin-anchor')!);
+          const chosen = t.closest('[data-pin-seat]')?.getAttribute('data-pin-seat');
+          togglePickPin(pin.getAttribute('data-pin-anchor')!, asSeat(chosen, pick.bus ? 'pad' : 'top'));
         }
         return;
       }
@@ -623,7 +705,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (pin) {
         e.preventDefault();
         e.stopPropagation();
-        pressPin(pin.getAttribute('data-pin-anchor')!);
+        const anchor = pin.getAttribute('data-pin-anchor')!;
+        const seatEl = t.closest('[data-pin-seat]');
+        if (seatEl) {
+          const seat = asSeat(seatEl.getAttribute('data-pin-seat'), 'top');
+          const net = netListing(anchor);
+          if (net) commit((doc) => setNetPinFace(doc, net, plainPin(anchor), seat));
+          else startPick(null, anchor, false, seat);
+          return;
+        }
+        pressPin(anchor);
         return;
       }
       if (!t.closest('.of-wires-toggle')) {
@@ -687,9 +778,22 @@ export function attachNetUi(h: NetUiHost): NetUi {
     pinPop.append(el('div', 'of-pin-pop-title', name));
     pinPop.append(el('div', '', rec ? [rec.colour, rec.name, rec.route && rec.route !== 'auto' ? rec.route : ''].filter(Boolean).join(' ') : 'No wire'));
     if (!rec) {
-      const nw = popButton('New wire', false, () => startPick(null, anchor));
-      nw.hidden = ro;
-      pinPop.append(nw);
+      if (cell) {
+        const faceRow = el('div', 'of-pin-pop-row');
+        faceRow.append(el('span', '', 'On'));
+        for (const [value, label, tip] of [['top', '^', 'Pin header top'], ['pad', '−', 'PCB or matrix pad'], ['bottom', 'v', 'Pin header bottom']] as const) {
+          const b = popButton(label, false, () => startPick(null, anchor, false, value));
+          b.classList.add('of-pin-seat');
+          b.title = tip;
+          b.hidden = ro;
+          faceRow.append(b);
+        }
+        pinPop.append(faceRow);
+      } else {
+        const nw = popButton('New wire', false, () => startPick(null, anchor));
+        nw.hidden = ro;
+        pinPop.append(nw);
+      }
     } else {
       const routeRow = el('div', 'of-pin-pop-row');
       routeRow.append(el('span', '', 'Route'));
@@ -709,11 +813,12 @@ export function attachNetUi(h: NetUiHost): NetUi {
       }
       pinPop.append(exitRow);
       const faceRow = el('div', 'of-pin-pop-row');
-      faceRow.append(el('span', '', 'Wire'));
-      const plain = token.endsWith('_') ? token.slice(0, -1) : token;
-      const onBottom = rec.faces[plain] === 'bottom' || rec.faces[token] === 'bottom' || token.endsWith('_');
-      for (const [value, label] of [['top', 'Top'], ['bottom', 'Bottom']] as const) {
-        const b = popButton(label, onBottom === (value === 'bottom'), () => commit((doc) => setNetPinFace(doc, rec.name, token, value)));
+      faceRow.append(el('span', '', 'On'));
+      const here = seatOf(rec, token);
+      for (const [value, label, tip] of [['top', '^', 'Pin header top'], ['pad', '−', 'PCB or matrix pad'], ['bottom', 'v', 'Pin header bottom']] as const) {
+        const b = popButton(label, here === value, () => commit((doc) => setNetPinFace(doc, rec.name, plainPin(token), value)));
+        b.classList.add('of-pin-seat');
+        b.title = tip;
         b.disabled = ro;
         faceRow.append(b);
       }

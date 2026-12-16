@@ -95,6 +95,30 @@ describe('exit hints on the Map', () => {
     expect(p.slice(1, -1).some((q) => inside(q, S) && q.x > S.x + 1)).toBe(false);
   });
 
+  it('a left hint on an east pin leaves toward the left of its board', () => {
+    const wires = (left: boolean): PinWire[] => [
+      { net: 'feed', colour: 'yellow', pins: ['rg.vin', 'md.in'] },
+      { net: 'out', colour: 'black', pins: ['rg.vout', 'md.in'], ...(left ? { exits: { 'rg.vout': 'left' as const } } : {}) },
+    ];
+    const d = (svg: string, net: string) => new RegExp(`data-net="${net}"[^>]* d="([^"]*)"`).exec(svg)![1]!;
+    const plain = pinWiresSvg(wires(false), ports, [R, S, M]);
+    const hinted = pinWiresSvg(wires(true), ports, [R, S, M]);
+    expect(d(hinted, 'feed').startsWith('M 0 30')).toBe(true);
+    expect(d(plain, 'feed').startsWith('M 0 30')).toBe(true);
+    const n = (d(hinted, 'out').match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number);
+    const p: Pt[] = [];
+    for (let i = 0; i + 1 < n.length; i += 2) p.push({ x: n[i]!, y: n[i + 1]! });
+    expect(p.some((q) => q.x < R.x)).toBe(true);
+    const crosses = (a: Pt, b: Pt) => {
+      const x0 = Math.min(a.x, b.x);
+      const x1 = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const y1 = Math.max(a.y, b.y);
+      return x1 > R.x + 1 && x0 < R.x + R.w - 1 && y1 > R.y + 1 && y0 < R.y + R.h - 1 && Math.abs(a.y - b.y) < 1;
+    };
+    for (let i = 1; i < p.length; i++) expect(crosses(p[i - 1]!, p[i]!)).toBe(false);
+  });
+
   it('a pin in an inner column hinted toward the gap leaves sideways into the gap beside its cell', () => {
     const c = cell(0, 1);
     const p = points(draw(wire(['sh.hv2', 'md.in'], { 'sh.hv2': 'right' })));

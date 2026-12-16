@@ -203,6 +203,17 @@ function press(el: Element, pointerType = 'mouse'): void {
   if (!down.defaultPrevented) el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 80, button: 0 }));
 }
 
+it('a pin click just after New wire still adds the next pin', () => {
+  const { host } = mount(PINS);
+  press(pinEl(host, 'green.a'));
+  const start = [...host.querySelectorAll('.of-pin-menu:not(.is-detail) button')].find((b) => b.textContent === 'New wire');
+  if (!start) throw new Error('New wire was not offered');
+  start.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 1');
+  press(pinEl(host, 'board.k'));
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
+});
+
 it('a left click while picking adds the pin on a coarse pointer', () => {
   const restore = coarsePointer();
   try {
@@ -226,6 +237,21 @@ it('a touch on a pin while picking adds that pin', () => {
   if (!start || start.textContent !== 'New wire') throw new Error('New wire was not offered');
   start.dispatchEvent(new MouseEvent('click', { bubbles: true }));
   press(pinEl(host, 'board.k'), 'touch');
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
+});
+
+it('a finger press and the click that follows add a pin once', () => {
+  const { host } = mount(PINS);
+  pinEl(host, 'green.a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40, button: 2 }));
+  const start = host.querySelector('.of-pin-menu.is-detail button');
+  if (!start || start.textContent !== 'New wire') throw new Error('New wire was not offered');
+  start.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  const pin = pinEl(host, 'board.k');
+  const at = { bubbles: true, cancelable: true, clientX: 80, clientY: 80, button: 0, pointerId: 1, pointerType: 'touch' };
+  pin.dispatchEvent(new PointerEvent('pointerdown', { ...at, buttons: 1 }));
+  pin.dispatchEvent(new PointerEvent('pointerup', { ...at, buttons: 0 }));
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
+  pin.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 80, button: 0 }));
   expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
 });
 

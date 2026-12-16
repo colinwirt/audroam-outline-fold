@@ -591,6 +591,53 @@
   font-size: 10px;
   pointer-events: none;
 }
+.map-pin-seat {
+  fill: transparent;
+  cursor: pointer;
+}
+.map-pin-seat.is-used {
+  fill: var(--gold);
+  fill-opacity: 0.45;
+}
+.map-pin-seat-mark {
+  fill: var(--map-node-text);
+  font-family: var(--of-font);
+  font-size: 8px;
+  pointer-events: none;
+}
+.map-node.is-circuit-board > .map-pill {
+  fill: transparent;
+  stroke: none;
+}
+.map-node.is-circuit-board.is-focused .map-pin-body {
+  stroke: var(--gold);
+  stroke-width: 2;
+}
+.map-board-id {
+  fill: var(--map-node-text);
+  font-family: var(--of-font);
+  font-size: 10px;
+  opacity: 0.72;
+  pointer-events: none;
+}
+.map-circuit-canvas {
+  fill: var(--map-accent);
+  fill-opacity: 0.06;
+  stroke: var(--map-accent);
+  stroke-width: 1.25;
+  pointer-events: none;
+}
+.of-pin-menu.is-detail .of-pin-seat {
+  min-width: 36px;
+  min-height: 32px;
+  font-size: 16px;
+}
+@media (pointer: coarse) {
+  .of-pin-menu.is-detail .of-pin-seat {
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .map-pin-box.has-warn .map-pin-body {
   stroke: #b45309;
 }

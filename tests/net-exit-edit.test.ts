@@ -55,6 +55,9 @@ describe('setNetPinFace', () => {
     expect(text).toContain('bus.C1/through: yes');
     expect(text).toContain('<p:v3@C1>');
     expect(readNetRecords(doc).find((n) => n.name === '5v')!.faces).toEqual({ 'bus.v3': 'bottom' });
+    expect(setNetPinFace(doc, '5v', 'bus.v3', 'pad')).toBe(true);
+    expect(serialize(doc)).toContain('net.5v/face: bus.v3 pad');
+    expect(readNetRecords(doc).find((n) => n.name === '5v')!.faces).toEqual({ 'bus.v3': 'pad' });
     expect(setNetPinFace(doc, '5v', 'bus.v3', 'top')).toBe(true);
     const back = serialize(doc);
     expect(back).toContain('net.5v/pins: bus.v3 sup.out');

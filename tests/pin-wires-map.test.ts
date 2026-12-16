@@ -145,6 +145,22 @@ describe('a wire into a pin under a caption stays out of the title', () => {
   });
 });
 
+describe('an outlet set on one pin', () => {
+  it('leaves the other pins on that board running the way they were', () => {
+    const hinted = SUPPLY_BUS.replace('net.gnd4/exit: 5bus1.gnd_in up', 'net.gnd4/exit: sup2.gnd_out left, 5bus1.gnd_in up');
+    const before = mount(SUPPLY_BUS).host;
+    const after = mount(hinted).host;
+    const wire = (host: HTMLElement, net: string) => host.querySelector('.map-pin-wire[data-net="' + net + '"]')?.getAttribute('d');
+    expect(wire(after, '12v')).toBe(wire(before, '12v'));
+    expect(wire(after, 'gnd5')).toBe(wire(before, 'gnd5'));
+    const d = wire(after, 'gnd4') ?? '';
+    const pill = [...after.querySelectorAll('.map-node')].find((n) => n.textContent?.includes('Constant Current'))?.querySelector('rect.map-pill');
+    const left = Number(pill?.getAttribute('x'));
+    const xs = (d.match(/-?\d+(?:\.\d+)?/g) ?? []).map(Number).filter((_, i) => i % 2 === 0);
+    expect(Math.min(...xs)).toBeLessThan(left);
+  });
+});
+
 describe('wires on the Map for boards nested as a chain', () => {
   it('lays the chain left to right and draws a labelled wire for every net', () => {
     const { host } = mount(CHAIN);

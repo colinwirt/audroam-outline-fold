@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.38 — 2026-12-17
+
+A grid hole has three places a connection can land: `^` the top of the pin header, `−` the PCB or matrix pad, and `v` the bottom of the pin header. A wire records that place on `net.<name>/face`. The pad is its own place, so a power bus can link the pads while a wire still uses either end of the pin. On a touch screen the three places open as buttons. A mouse click on the mark chooses it directly.
+
+Pin boards sit on one circuit canvas. The board keeps its caption and its id. It does not draw a node outline or a fold handle. Outline curves are not drawn between two pin boards. A plain note beside the canvas keeps its outline and its fold handle.
+
+Setting Left or Right on one pin sends that pin around its board on the named side. The pins beside it keep the outlets they had. A wire lane under a board does not slide the board next to it.
+
 ## 0.7.37 — 2026-12-16
 
 A double-click zooms toward that point. The second click still counts when it comes at a normal pace, including while it is held down. On a touch screen the second click is kept. A click that follows a finger is still ignored.

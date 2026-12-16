@@ -170,6 +170,8 @@ describe('bus nets and grid faces', () => {
     const open = text.replace('hdr.A1/through: yes\n', '').replace('hdr.C1/through: yes\n', '');
     const bare = parse(open);
     expect(pinWireDiagnostics(readDataFields(bare), bare).map((d) => d.code)).toContain('face-net-conflict');
+    const pad = parse(text.replace('net.feed/pins: hdr.5v_in psu.out', 'net.feed/pins: hdr.5v_in psu.out\nnet.feed/face: hdr.5v_in pad').replace('hdr.A1/through: yes\n', ''));
+    expect(pinWireDiagnostics(readDataFields(pad), pad).some((d) => d.code === 'face-net-conflict' && d.message.includes('hdr.5v_in'))).toBe(false);
   });
 
   it('keeps a through pin on its wire when the bus takes the same pin', () => {
