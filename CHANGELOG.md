@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.34 — 2026-12-16
+
+A note with no pin boards packs as a tidy tree again. The parent centres on the whole child stack, and a branch keeps its own height. The columns stay on the ordinary gap.
+
+A circuit of pin boards sits in one region. The boards are placed by the side each wire leaves, and the outline order breaks a tie. The tidy tree places that region as one block. A title with no pins stays a title, so it does not sit in the wire gutter. Folding hides the region.
+
 ## 0.7.33 — 2026-12-16
 
 An east pin whose other end is to its left leaves that way. The wires take their own lanes instead of stacking on the far side of the board.

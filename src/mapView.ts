@@ -196,6 +196,7 @@ import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
 import { pinBusBandsSvg, pinWarningsFor, pinWireRoom, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
+import { packCircuit, type CircuitLink, type PackedCircuit } from './circuitPack.js';
 import { readDataFields } from './dataBlock.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
@@ -1564,12 +1565,17 @@ function multiLineText(
 
 /**
  * Deterministic L→R auto-pack for the *visible* (non-collapsed) tree.
- * Parent centres vertically on its direct children. The next sibling starts
- * under this pill; a board in a later column does not add its height to the
- * stack. Siblings under the *same parent* share a common left edge (M13) —
- * not a tree-wide depth column. Each parent's child group starts at one
- * groupLeft (parent's painted right + gapX). Stored x is the painted pill
- * centre, so the left edge is groupLeft. The painted caption is
+ * A note with no pin boards packs as a tidy tree: the parent centres on the
+ * full child stack, and each child keeps the height of its own branch.
+ * Where a note has pin boards, those boards sit in one circuit beside their
+ * nearest plain ancestor, placed by the side each wire leaves. Outline order
+ * breaks a tie. The next sibling starts under that circuit. A plain title
+ * stays in the tidy tree, so it does not take a seat in the wire gutter.
+ * Folding hides the branch.
+ * Siblings under the *same parent* share a common left edge (M13) — not a
+ * tree-wide depth column. Each parent's child group starts at one groupLeft
+ * (parent's painted right + gapX). Stored x is the painted pill centre, so
+ * the left edge is groupLeft. The painted caption is
  * captionWithoutLinks(displayCaption(title)), including fold and task chrome.
  */
 export function autoPackPositions(
@@ -1607,6 +1613,8 @@ export function autoPackPositions(
     pinBox: PinBoxLayout | null;
     /** How many column gaps sit to the left of this pill. */
     col: number;
+    /** Set on a pin board placed in a circuit, so the row keeps that block. */
+    circuit?: boolean;
     pill: { x: number; y: number; w: number; h: number };
   }
   let frames: PackedPin[] = [];
@@ -1648,6 +1656,8 @@ export function autoPackPositions(
       const band = bandOf.get(f.key) ?? { top: 0, bottom: 0 };
       const topEdge = f.pill.y - band.top + shift;
       drop = Math.max(drop, packFloor - topEdge);
+      // A circuit stays in its row. Centring the plain title must not pull the boards up.
+      if (f.circuit) drop = Math.max(drop, slotTop - topEdge);
       for (let j = 0; j < fromFrame; j++) {
         const q = frames[j]!;
         const qb = bandOf.get(q.key) ?? { top: 0, bottom: 0 };
@@ -1667,6 +1677,141 @@ export function autoPackPositions(
   function pillSpan(f: PackedPin): { top: number; bottom: number } {
     const band = bandOf.get(f.key) ?? { top: 0, bottom: 0 };
     return { top: f.pill.y - band.top, bottom: f.pill.y + f.pill.h + band.bottom };
+  }
+
+  // The next row clears this subtree's pill and any circuit it placed.
+  function rowBottom(fromFrame: number): number {
+    const node = frames[frames.length - 1];
+    if (!node || fromFrame >= frames.length) return 0;
+    let bottom = pillSpan(node).bottom;
+    for (let i = fromFrame; i < frames.length; i++) {
+      const f = frames[i]!;
+      if (f.circuit) bottom = Math.max(bottom, pillSpan(f).bottom);
+    }
+    return bottom;
+  }
+
+  const wireList = pinWires(doc);
+  const anchorOf = pinAnchors(doc);
+  const boxCache = new Map<OutlineNode, PinBoxLayout | null>();
+  function pinBoxOf(n: OutlineNode): PinBoxLayout | null {
+    const hit = boxCache.get(n);
+    if (hit !== undefined) return hit;
+    const box = n.tags ? nodePinBox(n, doc) : null;
+    boxCache.set(n, box);
+    return box;
+  }
+  function isPin(n: OutlineNode): boolean {
+    return !!pinBoxOf(n);
+  }
+  function visibleKids(n: OutlineNode): OutlineNode[] {
+    if (!hasKids(n) || isNodeCollapsed(n.sessionKey)) return [];
+    return (n.children || []).filter((c) => !isBlankNode(c));
+  }
+  function siblingGap(a: OutlineNode, b: OutlineNode, at: number): number {
+    const base = timeLeafKind(a) && timeLeafKind(b) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
+    return stackGap(a, b, at, base);
+  }
+  // Pin boards owned by this node: itself when it is a pin, and pin descendants
+  // that do not have a nearer plain ancestor.
+  function ownedPins(owner: OutlineNode): OutlineNode[] {
+    const out: OutlineNode[] = [];
+    if (isPin(owner)) out.push(owner);
+    const walk = (n: OutlineNode) => {
+      for (const c of visibleKids(n)) {
+        if (!isPin(c)) continue;
+        out.push(c);
+        walk(c);
+      }
+    };
+    walk(owner);
+    return out;
+  }
+  function sideOf(n: OutlineNode, pin: string): CircuitLink['sideA'] {
+    return pinBoxOf(n)?.pins.find((p) => p.name === pin)?.side ?? 'grid';
+  }
+  function paintOf(n: OutlineNode): { key: string; w: number; h: number; pinBox: PinBoxLayout | null } {
+    const key = keyOf(n);
+    const code = codes.get(n) === true;
+    const shown = displayCaption(n.title);
+    const label = nodeIconLabel(n, code ? shown : captionWithoutLinks(shown));
+    const painted = pillSize(label, nodePillOpts(n, nodeLayout, defaults, key, doc, code));
+    paintedSize.set(key, { w: painted.w, h: painted.h });
+    return { key, w: painted.w, h: painted.h, pinBox: painted.pinBox ?? null };
+  }
+  function placeCircuitBoards(
+    nodes: OutlineNode[],
+    originX: number,
+    originY: number,
+    col0: number,
+    deferKey: string | null,
+  ): PackedCircuit {
+    const boards = nodes.map((node, order) => {
+      const painted = paintOf(node);
+      const b = bandOf.get(painted.key) ?? { top: 0, bottom: 0 };
+      return { id: painted.key, order, w: painted.w, h: painted.h, bandTop: b.top, bandBottom: b.bottom, node, pinBox: painted.pinBox };
+    });
+    const member = new Set(nodes);
+    const links: CircuitLink[] = [];
+    for (const w of wireList) {
+      const ends: { node: OutlineNode; pin: string; key: string }[] = [];
+      for (const anchor of w.pins) {
+        const hit = anchorOf.get(anchor);
+        if (!hit || !member.has(hit.owner)) continue;
+        ends.push({ node: hit.owner, pin: hit.pin, key: keyOf(hit.owner) });
+      }
+      if (ends.length < 2) continue;
+      const leave = ends[0]!;
+      for (const other of ends.slice(1)) {
+        if (other.node === leave.node) continue;
+        links.push({
+          a: leave.key,
+          b: other.key,
+          sideA: sideOf(leave.node, leave.pin),
+          sideB: sideOf(other.node, other.pin),
+        });
+      }
+    }
+    const packed = packCircuit(
+      boards.map(({ id, order, w, h, bandTop, bandBottom }) => ({ id, order, w, h, bandTop, bandBottom })),
+      links,
+      { gapX: useGap, gapY, originX, originY },
+    );
+    for (const p of packed.places) {
+      if (p.id === deferKey) continue;
+      const b = boards.find((item) => item.id === p.id)!;
+      positions[p.id] = { x: p.x + p.w / 2, y: p.y + p.h / 2, w: b.node.layout?.w };
+      frames.push({
+        key: p.id,
+        id: b.node.writtenId,
+        pinBox: b.pinBox,
+        col: col0 + p.col,
+        circuit: true,
+        pill: { x: p.x, y: p.y, w: p.w, h: p.h },
+      });
+    }
+    return packed;
+  }
+  function sideNotesOf(members: OutlineNode[]): OutlineNode[] {
+    const notes: OutlineNode[] = [];
+    for (const pin of members) {
+      for (const c of visibleKids(pin)) if (!isPin(c)) notes.push(c);
+    }
+    return notes;
+  }
+  function stackSideNotes(members: OutlineNode[], left: number, y0: number, at: number, colAt: number): void {
+    let y = y0;
+    let prev: OutlineNode | null = null;
+    for (const kid of sideNotesOf(members)) {
+      const gap = prev ? siblingGap(prev, kid, at) : gapY;
+      if (prev) y += gap;
+      const known = new Set(Object.keys(positions));
+      const from = frames.length;
+      layoutSubtree(kid, left, y, at, colAt);
+      seatSubtree(from, known, y, gap);
+      y = rowBottom(from);
+      prev = kid;
+    }
   }
 
   function layoutSubtree(n: OutlineNode, groupLeft: number, top: number, depth: number, col: number): number {
@@ -1700,9 +1845,76 @@ export function autoPackPositions(
       return band.top + painted.h + band.bottom;
     }
 
+    const owned = ownedPins(n);
+    if (isPin(n)) {
+      const packed = placeCircuitBoards(owned, groupLeft, top + band.top, col, key);
+      const spot = packed.places.find((p) => p.id === key)!;
+      const noteCol = col + Math.max(...packed.places.map((p) => p.col)) + 1;
+      stackSideNotes(owned, packed.right + useGap, packed.top, depth + 1, noteCol);
+      positions[key] = { x: spot.x + spot.w / 2, y: spot.y + spot.h / 2, w: n.layout?.w };
+      frames.push({
+        key,
+        id: n.writtenId,
+        pinBox: painted.pinBox ?? null,
+        col: col + spot.col,
+        circuit: true,
+        pill: { x: spot.x, y: spot.y, w: spot.w, h: spot.h },
+      });
+      return pillSpan(frames[frames.length - 1]!).bottom - top;
+    }
+
     const childGroupLeft = groupLeft + painted.w + useGap;
     const childDepth = n.cloud ? depth + 1 : depth;
     const innerTop = top + band.top;
+    if (owned.length) {
+      let y = innerTop;
+      const seen = new Set(Object.keys(positions));
+      const seenFrames = frames.length;
+      const spans: { top: number; bottom: number }[] = [];
+      let prev: OutlineNode | null = null;
+      let placedCircuit = false;
+      for (const kid of kids) {
+        if (isPin(kid)) {
+          if (placedCircuit) continue;
+          if (prev) y += siblingGap(prev, kid, childDepth);
+          const packed = placeCircuitBoards(owned, childGroupLeft, y, col + 1, null);
+          const noteCol = col + 1 + Math.max(...packed.places.map((p) => p.col)) + 1;
+          stackSideNotes(owned, packed.right + useGap, packed.top, childDepth, noteCol);
+          spans.push({ top: packed.top, bottom: packed.bottom });
+          y = packed.bottom;
+          placedCircuit = true;
+          prev = kid;
+          continue;
+        }
+        const gap = prev ? siblingGap(prev, kid, childDepth) : gapY;
+        if (prev) y += gap;
+        const known = new Set(Object.keys(positions));
+        const fromFrame = frames.length;
+        layoutSubtree(kid, childGroupLeft, y, childDepth, col + 1);
+        seatSubtree(fromFrame, known, y, gap);
+        spans.push(pillSpan(frames[frames.length - 1]!));
+        y = rowBottom(fromFrame);
+        prev = kid;
+      }
+      let stackTop = Infinity;
+      let stackBot = -Infinity;
+      for (const span of spans) {
+        stackTop = Math.min(stackTop, span.top);
+        stackBot = Math.max(stackBot, span.bottom);
+      }
+      const stackH = Math.max(0, stackBot - stackTop);
+      const shift = painted.h > stackH ? (painted.h - stackH) / 2 : 0;
+      if (shift !== 0) {
+        for (const k of Object.keys(positions)) {
+          if (!seen.has(k)) positions[k]!.y += shift;
+        }
+        for (let i = seenFrames; i < frames.length; i++) frames[i]!.pill.y += shift;
+      }
+      const py = stackTop + shift + stackH / 2;
+      positions[key] = { x, y: py, w: n.layout?.w };
+      place(py);
+      return pillSpan(frames[frames.length - 1]!).bottom - top;
+    }
     let y = innerTop;
     const seen = new Set(Object.keys(positions));
     const seenFrames = frames.length;
@@ -1722,7 +1934,7 @@ export function autoPackPositions(
       seatSubtree(fromFrame, known, y, minGap);
       const childFrame = frames[frames.length - 1]!;
       childFrames.push(childFrame);
-      y = pillSpan(childFrame).bottom;
+      y = rowBottom(fromFrame);
     }
     let stackTop = Infinity;
     let stackBot = -Infinity;
@@ -1748,6 +1960,74 @@ export function autoPackPositions(
     return pillSpan(frames[frames.length - 1]!).bottom - top;
   }
 
+  // The tidy pack used when nothing on the visible map is a pin board.
+  // Each child contributes its whole branch, so a deep column stays put
+  // and the columns keep the ordinary gap.
+  function layoutClassic(n: OutlineNode, groupLeft: number, top: number, depth: number): number {
+    const key = keyOf(n);
+    const code = codes.get(n) === true;
+    const shown = displayCaption(n.title);
+    const label = nodeIconLabel(n, code ? shown : captionWithoutLinks(shown));
+    const painted = pillSize(label, nodePillOpts(n, nodeLayout, defaults, key, doc, code));
+    paintedSize.set(key, { w: painted.w, h: painted.h });
+    const band = bandOf.get(key) ?? { top: 0, bottom: 0 };
+    const x = groupLeft + painted.w / 2;
+    const place = (y: number) => {
+      frames.push({
+        key,
+        id: n.writtenId,
+        pinBox: painted.pinBox ?? null,
+        col: depth,
+        pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
+      });
+    };
+    const kids =
+      hasKids(n) && !(isNodeCollapsed(n.sessionKey))
+        ? (n.children || []).filter((c) => !isBlankNode(c))
+        : [];
+    if (kids.length === 0) {
+      const y = top + band.top + painted.h / 2;
+      positions[key] = { x, y, w: n.layout?.w };
+      place(y);
+      return band.top + painted.h + band.bottom;
+    }
+    const childGroupLeft = groupLeft + painted.w + useGap;
+    const childDepth = n.cloud ? depth + 1 : depth;
+    const innerTop = top + band.top;
+    let y = innerTop;
+    const seen = new Set(Object.keys(positions));
+    const seenFrames = frames.length;
+    for (let i = 0; i < kids.length; i++) {
+      y += layoutClassic(kids[i]!, childGroupLeft, y, childDepth);
+      if (i < kids.length - 1) {
+        const base = timeLeafKind(kids[i]) && timeLeafKind(kids[i + 1]) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
+        y += stackGap(kids[i]!, kids[i + 1]!, childDepth, base);
+      }
+    }
+    const stackH = y - innerTop;
+    const shift = painted.h > stackH ? (painted.h - stackH) / 2 : 0;
+    if (shift !== 0) {
+      for (const k of Object.keys(positions)) {
+        if (!seen.has(k)) positions[k]!.y += shift;
+      }
+      for (let i = seenFrames; i < frames.length; i++) frames[i]!.pill.y += shift;
+    }
+    const py = innerTop + shift + stackH / 2;
+    positions[key] = { x, y: py, w: n.layout?.w };
+    place(py);
+    return band.top + Math.max(stackH, painted.h) + band.bottom;
+  }
+
+  function visibleHasPins(nodes: readonly OutlineNode[]): boolean {
+    for (const n of nodes) {
+      if (!n || isBlankNode(n)) continue;
+      if (n.tags && nodePinBox(n, doc)) return true;
+      if (hasKids(n) && !isNodeCollapsed(n.sessionKey) && n.children && visibleHasPins(n.children)) return true;
+    }
+    return false;
+  }
+  const pinsPresent = visibleHasPins(doc.nodes || []);
+
   const roots = doc.nodes || [];
   const drawn = roots.filter((r) => !isBlankNode(r));
   const edge = drawn.reduce((m, r) => Math.max(m, cloudOutset(r, 0)), 0);
@@ -1758,13 +2038,21 @@ export function autoPackPositions(
     const originY = Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin);
     packFloor = originY;
     let top = originY;
+    if (!pinsPresent) {
+      for (let i = 0; i < drawn.length; i++) {
+        const h = layoutClassic(drawn[i]!, left, top, 0);
+        top += h;
+        if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
+      }
+      return;
+    }
     for (let i = 0; i < drawn.length; i++) {
       const known = new Set(Object.keys(positions));
       const fromFrame = frames.length;
       layoutSubtree(drawn[i]!, left, top, 0, 0);
       const rootGap = i > 0 ? stackGap(drawn[i - 1]!, drawn[i]!, 0, gapY * 2) : gapY;
       seatSubtree(fromFrame, known, top, rootGap);
-      top = pillSpan(frames[frames.length - 1]!).bottom;
+      top = rowBottom(fromFrame);
       if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
     }
   };
@@ -1807,8 +2095,9 @@ export function autoPackPositions(
 
   // A wider pill can reach a later column of the row above. One extra column
   // gap, per column between them, pulls that tail back so the rows can meet.
+  // A note with no pin boards keeps the ordinary column gap.
   let bump = 0;
-  for (let i = 0; i < frames.length; i++) {
+  if (pinsPresent) for (let i = 0; i < frames.length; i++) {
     const a = frames[i]!;
     for (let j = i + 1; j < frames.length; j++) {
       const b = frames[j]!;

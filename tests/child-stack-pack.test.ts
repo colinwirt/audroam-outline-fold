@@ -57,20 +57,29 @@ const tree = [
 ].join('\n');
 
 describe('child stack pitch', () => {
-  it('keeps a row as tall as its own children', () => {
+  it('places a station circuit in one region and keeps the converter out of it', () => {
     const doc = parse(tree);
     const packed = autoPackPositions(doc, { gapY: 14, isNodeCollapsed: () => false });
-    const ledx = box(doc, packed, 'ledx');
-    const st = box(doc, packed, 'st');
+    const midas = box(doc, packed, 'midas');
     const board = box(doc, packed, 'board');
+    const g = box(doc, packed, 'g');
+    const y = box(doc, packed, 'y');
+    const r = box(doc, packed, 'r');
     const cup = box(doc, packed, 'cup');
     const llc = box(doc, packed, 'llc');
-    const wifi = box(doc, packed, 'wifi');
-    expect(st.top - ledx.bot).toBeLessThan(100);
-    expect(cup.top - board.bot).toBeGreaterThanOrEqual(14 - 0.01);
-    expect(cup.top - board.bot).toBeLessThan(24);
-    expect(Math.abs(cup.y - llc.y)).toBeLessThan(20);
-    expect(wifi.top - cup.bot).toBeLessThan(100);
+    const ams = box(doc, packed, 'ams');
+    const leds = [g, y, r];
+    const sources = [midas, board];
+    expect(Math.min(...leds.map((b) => b.left))).toBeGreaterThan(Math.max(...sources.map((b) => b.right)) - 1);
+    expect(Math.min(...leds.map((b) => b.top))).toBeLessThan(Math.max(...sources.map((b) => b.bot)));
+    expect(midas.top).toBeLessThan(board.top);
+    expect(g.top).toBeLessThan(y.top);
+    expect(y.top).toBeLessThan(r.top);
+    const circuitBot = Math.max(midas.bot, board.bot, g.bot, y.bot, r.bot);
+    expect(llc.top).toBeGreaterThanOrEqual(circuitBot - 0.5);
+    expect(cup.top).toBeGreaterThanOrEqual(circuitBot - 0.5);
+    expect(ams.left).toBeGreaterThan(llc.right - 1);
+    expect(Math.abs(cup.y - llc.y)).toBeLessThan(llc.bot - llc.top);
     const ids = ['ledx', 'st', 'midas', 'board', 'g', 'y', 'r', 'cup', 'llc', 'ams', 'wifi', 'v12', 'cc', 'bus'];
     const boxes = ids.map((id) => box(doc, packed, id));
     for (let i = 0; i < boxes.length; i++) {

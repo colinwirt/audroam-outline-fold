@@ -63,12 +63,13 @@ describe('sibling rows pack', () => {
     const packed = autoPackPositions(doc, { gapY: 14, isNodeCollapsed: () => false });
     const ids = ['dev', 'st', 'board', 'g', 'y', 'r', 'cup', 'llc', 'ams', 'wifi', 'v12', 'cc', 'bus', 'ams2', 'bus3', 'ftdi', 'esp', 'llc2', 'note'];
     const cup = box(doc, packed, 'cup');
-    const wifi = box(doc, packed, 'wifi');
-    const gap = wifi.top - cup.bot;
-    expect(gap).toBeGreaterThanOrEqual(14 - 0.01);
-    expect(gap).toBeLessThan(150);
-    const row = ['wifi', 'v12', 'cc', 'bus'].map((id) => box(doc, packed, id).y);
-    expect(Math.max(...row) - Math.min(...row)).toBeLessThan(40);
+    const llc = box(doc, packed, 'llc');
+    const ams = box(doc, packed, 'ams');
+    const v12 = box(doc, packed, 'v12');
+    const cc = box(doc, packed, 'cc');
+    const cupBlock = Math.max(cup.bot, llc.bot, ams.bot);
+    expect(v12.top).toBeGreaterThanOrEqual(cupBlock - 0.5);
+    expect(cc.left).toBeGreaterThan(v12.right - 1);
     const boxes = ids.map((id) => box(doc, packed, id));
     for (let i = 0; i < boxes.length; i++) {
       for (let j = i + 1; j < boxes.length; j++) {
