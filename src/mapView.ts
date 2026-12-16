@@ -196,7 +196,7 @@ import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
 import { pinBusBandsSvg, pinWarningsFor, pinWireRoom, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
-import { packCircuit, type CircuitLink, type PackedCircuit } from './circuitPack.js';
+import { type PackedCircuit } from './circuitPack.js';
 import { readDataFields } from './dataBlock.js';
 import { applyPinLabelContrast } from './pinContrast.js';
 import { attachNetUi, type NetUi } from './netUi.js';
@@ -1594,9 +1594,10 @@ function multiLineText(
  * A note with no pin boards packs as a tidy tree: the parent centres on the
  * full child stack, and each child keeps the height of its own branch.
  * Where a note has pin boards, those boards sit in one circuit beside their
- * nearest plain ancestor, placed by the side each wire leaves. Outline order
- * breaks a tie. The next sibling starts under that circuit. A plain title
- * stays in the tidy tree, so it does not take a seat in the wire gutter.
+ * nearest plain ancestor, in the outline's own tree. A child sits to the
+ * right of its parent. Wires are drawn after that, and a loom does not move
+ * a board. The next sibling starts under that circuit. A plain title stays
+ * in the tidy tree, so it does not take a seat in the wire gutter.
  * Folding hides the branch.
  * Siblings under the *same parent* share a common left edge (M13) — not a
  * tree-wide depth column. Each parent's child group starts at one groupLeft
@@ -1753,9 +1754,6 @@ export function autoPackPositions(
     walk(owner);
     return out;
   }
-  function sideOf(n: OutlineNode, pin: string): CircuitLink['sideA'] {
-    return pinBoxOf(n)?.pins.find((p) => p.name === pin)?.side ?? 'grid';
-  }
   function paintOf(n: OutlineNode): { key: string; w: number; h: number; pinBox: PinBoxLayout | null } {
     const key = keyOf(n);
     const code = codes.get(n) === true;
@@ -1778,31 +1776,52 @@ export function autoPackPositions(
       return { id: painted.key, order, w: painted.w, h: painted.h, bandTop: b.top, bandBottom: b.bottom, node, pinBox: painted.pinBox };
     });
     const member = new Set(nodes);
-    const links: CircuitLink[] = [];
-    for (const w of wireList) {
-      const ends: { node: OutlineNode; pin: string; key: string }[] = [];
-      for (const anchor of w.pins) {
-        const hit = anchorOf.get(anchor);
-        if (!hit || !member.has(hit.owner)) continue;
-        ends.push({ node: hit.owner, pin: hit.pin, key: keyOf(hit.owner) });
+    const byKey = new Map(boards.map((b) => [b.id, b]));
+    const pinKids = (n: OutlineNode) => visibleKids(n).filter((c) => member.has(c));
+    const claimed = new Set<OutlineNode>();
+    for (const n of nodes) for (const c of pinKids(n)) claimed.add(c);
+    const roots = nodes.filter((n) => !claimed.has(n));
+    const places: PackedCircuit['places'] = [];
+    const layoutPin = (node: OutlineNode, left: number, top: number, col: number): { top: number; bottom: number; right: number } => {
+      const b = byKey.get(keyOf(node))!;
+      const kids = pinKids(node);
+      const innerTop = top + b.bandTop;
+      if (!kids.length) {
+        places.push({ id: b.id, x: left, y: innerTop, w: b.w, h: b.h, col, row: 0 });
+        return { top, bottom: innerTop + b.h + b.bandBottom, right: left + b.w };
       }
-      if (ends.length < 2) continue;
-      const leave = ends[0]!;
-      for (const other of ends.slice(1)) {
-        if (other.node === leave.node) continue;
-        links.push({
-          a: leave.key,
-          b: other.key,
-          sideA: sideOf(leave.node, leave.pin),
-          sideB: sideOf(other.node, other.pin),
-        });
+      const childLeft = left + b.w + useGap;
+      let y = innerTop;
+      const from = places.length;
+      let right = childLeft;
+      for (let i = 0; i < kids.length; i++) {
+        if (i > 0) y += siblingGap(kids[i - 1]!, kids[i]!, 0);
+        const span = layoutPin(kids[i]!, childLeft, y, col + 1);
+        right = Math.max(right, span.right);
+        y = span.bottom;
       }
+      const stackH = y - innerTop;
+      const shift = b.h > stackH ? (b.h - stackH) / 2 : 0;
+      if (shift) {
+        for (let i = from; i < places.length; i++) places[i]!.y += shift;
+      }
+      const py = innerTop + shift + stackH / 2;
+      places.push({ id: b.id, x: left, y: py - b.h / 2, w: b.w, h: b.h, col, row: 0 });
+      return { top, bottom: innerTop + Math.max(stackH, b.h) + b.bandBottom, right };
+    };
+    let y = originY;
+    let right = originX;
+    let top = originY;
+    let bottom = originY;
+    for (let i = 0; i < roots.length; i++) {
+      if (i > 0) y += siblingGap(roots[i - 1]!, roots[i]!, 0);
+      const span = layoutPin(roots[i]!, originX, y, 0);
+      right = Math.max(right, span.right);
+      top = Math.min(top, span.top);
+      bottom = Math.max(bottom, span.bottom);
+      y = span.bottom;
     }
-    const packed = packCircuit(
-      boards.map(({ id, order, w, h, bandTop, bandBottom }) => ({ id, order, w, h, bandTop, bandBottom })),
-      links,
-      { gapX: useGap, gapY, originX, originY },
-    );
+    const packed: PackedCircuit = { places, top, bottom, left: originX, right };
     for (const p of packed.places) {
       if (p.id === deferKey) continue;
       const b = boards.find((item) => item.id === p.id)!;

@@ -77,6 +77,37 @@ describe('a circuit region on the map', () => {
     expect(shut.nodes.next!.y).toBeLessThan(open.nodes.next!.y);
   });
 
+  it('places boards from the outline, and a loom does not move them', () => {
+    const tree = [
+      '- Rig <id:rig>',
+      '  - Supply <p:out@e> <id:sup>',
+      '  - Bus <p:a@e,b@e> <id:bus>',
+      '    - FTDI <p:tx@e,rx@e> <id:ftdi>',
+      '    - ESP <p:rx@n,tx@n> <id:esp>',
+    ].join('\n');
+    const loom = [
+      tree,
+      '',
+      '--- data ---',
+      'net.loom/pins: sup.out esp.rx',
+      'net.tx/pins: ftdi.tx esp.rx',
+      'net.rx/pins: ftdi.rx esp.tx',
+      '---',
+    ].join('\n');
+    const opt = { gapY: 14, isNodeCollapsed: () => false };
+    const bare = autoPackPositions(parse(tree), opt);
+    const wired = autoPackPositions(parse(loom), opt);
+    const sameCol = (pack: typeof bare, a: 'sup' | 'bus' | 'ftdi' | 'esp', b: 'sup' | 'bus' | 'ftdi' | 'esp') =>
+      Math.abs(pack.nodes[a]!.x - pack.nodes[b]!.x) < 28;
+    for (const pack of [bare, wired]) {
+      expect(sameCol(pack, 'sup', 'bus')).toBe(true);
+      expect(sameCol(pack, 'ftdi', 'esp')).toBe(true);
+      expect(pack.nodes.ftdi!.x).toBeGreaterThan(pack.nodes.bus!.x + 40);
+      expect(pack.nodes.ftdi!.y).toBeLessThan(pack.nodes.esp!.y);
+      expect(pack.nodes.sup!.y).toBeLessThan(pack.nodes.bus!.y);
+    }
+  });
+
   it('keeps the same board placement when a sibling note is added', () => {
     const body = [
       '- Station <id:st>',

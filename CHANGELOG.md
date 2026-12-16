@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.36 — 2026-12-16
+
+Pin boards in a circuit sit where the outline puts them. A child is to the right of its parent, and siblings share a column. That layout is there before any wire is written. A loom does not move a board. The wires are drawn on that layout.
+
 ## 0.7.35 — 2026-12-16
 
 Follow in text and Show on map land on the circuit board that owns a pin, a wire, or a net. A pin click focuses that board and does not move the camera. Show on map pans to the board and keeps the zoom. A hop to a pin anchor or a net is a live jump.
