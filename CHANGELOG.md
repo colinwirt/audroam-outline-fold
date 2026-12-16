@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.35 — 2026-12-16
+
+Follow in text and Show on map land on the circuit board that owns a pin, a wire, or a net. A pin click focuses that board and does not move the camera. Show on map pans to the board and keeps the zoom. A hop to a pin anchor or a net is a live jump.
+
 ## 0.7.34 — 2026-12-16
 
 A note with no pin boards packs as a tidy tree again. The parent centres on the whole child stack, and a branch keeps its own height. The columns stay on the ordinary gap.

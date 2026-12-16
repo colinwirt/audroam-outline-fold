@@ -31,6 +31,8 @@ export interface NetUiHost {
   editData?: (name: string) => void;
   /** Pans the Map so the selected net clears the net bar. */
   reveal?: (net: string, coverTop: number) => void;
+  /** A pin or a wire was chosen. The map focuses the board that owns `anchor`. */
+  focusAnchor?: (anchor: string) => void;
 }
 
 export interface NetUi {
@@ -582,7 +584,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (wire) {
         e.preventDefault();
         e.stopPropagation();
-        select(wire.getAttribute('data-net'));
+        const name = wire.getAttribute('data-net');
+        select(name);
+        const first = name ? netOf(name)?.pins[0] : '';
+        if (first) h.focusAnchor?.(first);
         return;
       }
       if (pin) {
@@ -590,14 +595,14 @@ export function attachNetUi(h: NetUiHost): NetUi {
         e.stopPropagation();
         const anchor = pin.getAttribute('data-pin-anchor')!;
         const net = netOfPin(anchor);
-        if (net) {
-          select(net, { pan: false });
-          return;
+        if (net) select(net, { pan: false });
+        else {
+          select(null);
+          menuPin = anchor;
+          pinMenuName.textContent = anchor;
+          pinMenu.hidden = readOnlyHere();
         }
-        select(null);
-        menuPin = anchor;
-        pinMenuName.textContent = anchor;
-        pinMenu.hidden = readOnlyHere();
+        h.focusAnchor?.(anchor);
         return;
       }
       if (!t.closest('.of-wires-toggle')) {

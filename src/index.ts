@@ -117,6 +117,7 @@ export { validateDocument } from './validate.js';
 
 export {
   createMapView,
+  nodeForFocusRef,
   mountMapControls,
   mountMapLevels,
   autoPackPositions,

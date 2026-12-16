@@ -877,9 +877,35 @@ function walkNodes(
   }
 }
 
-/** A jump's node: a written id or session key, else the owner of a derived pin anchor. */
-function findJumpTarget(nodes: OutlineNode[], id: string): OutlineNode | null {
-  return findNode(nodes, id) ?? pinAnchors({ nodes }).get(id)?.owner ?? null;
+/** A jump's node: a written id or session key, else the board a pin anchor or net names. */
+function findJumpTarget(doc: OutlineFoldDoc, id: string): OutlineNode | null {
+  return nodeForFocusRef(doc, id);
+}
+
+/**
+ * The circuit board a focus ref names. A written id or session key is that
+ * node. A pin anchor (`owner.pin`) and a net (`net.name`) name the board
+ * that owns the pin, so Follow in text and Show on map land on the board.
+ */
+export function nodeForFocusRef(doc: OutlineFoldDoc, ref: string): OutlineNode | null {
+  if (!ref) return null;
+  const direct = findNode(doc.nodes, ref);
+  if (direct) return direct;
+  const pins = pinAnchors(doc);
+  const pinOf = (anchor: string): OutlineNode | null => {
+    const bare = anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
+    return (pins.get(anchor) ?? pins.get(bare))?.owner ?? null;
+  };
+  const pin = pinOf(ref);
+  if (pin) return pin;
+  if (ref.startsWith('net.')) {
+    const rec = readNetRecords(doc).find((n) => n.name === ref.slice(4));
+    for (const anchor of rec?.pins ?? []) {
+      const owner = pinOf(anchor);
+      if (owner) return owner;
+    }
+  }
+  return null;
 }
 
 function findNode(nodes: OutlineNode[], id: string): OutlineNode | null {
@@ -2456,7 +2482,9 @@ export function createMapView(
   };
   const sessionFocus = (raw: string | null | undefined): string => {
     if (!raw) return '';
-    return toKey(raw);
+    if (viewIndex.resolve(raw)) return toKey(raw);
+    const node = nodeForFocusRef(getDoc(), raw);
+    return node ? vkey(node) : toKey(raw);
   };
   emitFocus = () => {
     const id = sessionFocus(regionFocusRef() ?? opts.getFocusId());
@@ -3085,12 +3113,13 @@ export function createMapView(
 
   function jumpTo(target: string, from: string): boolean {
     let doc = getDoc();
-    const direct = target ? findNode(doc.nodes, target) : null;
-    const pin = direct || !target ? null : pinAnchors(doc).get(target) ?? null;
-    const node = direct ?? pin?.owner ?? null;
+    const node = target ? findJumpTarget(doc, target) : null;
     if (!node) return false;
+    const direct = findNode(doc.nodes, target);
+    const bare = target.endsWith('_') ? target.slice(0, -1) : target;
+    const pin = direct ? null : (pinAnchors(doc).get(target) ?? pinAnchors(doc).get(bare) ?? null);
     pinHot = pin ? target : null;
-    const focusTarget = pin ? pin.owner.writtenId! : target;
+    const focusTarget = direct ? target : (pin?.owner.writtenId || node.sessionKey || target);
     const path: OutlineNode[] = [];
     const walk = (list: OutlineNode[]): boolean => {
       for (const n of list) {
@@ -3120,7 +3149,7 @@ export function createMapView(
     openLinkPop({
       id,
       anchorSel: '.map-link-hit',
-      rows: captionLinkRows(links, pageBase(), (hop) => !!findNode(doc.nodes, hop)),
+      rows: captionLinkRows(links, pageBase(), (hop) => !!findJumpTarget(doc, hop)),
       label: 'Links',
       kind: 'links',
     });
@@ -6560,7 +6589,7 @@ export function createMapView(
       const target = (t.closest('.map-jump-hit') as Element).getAttribute('data-jump') || '';
       // `<r:REGION:N>` / `<r:s:x>`: reveal through regions (stops at a sealed root, which asks
       // to unlock) and move focus + camera there; emits focusChange like any Map focus move.
-      if (!findJumpTarget(getDoc().nodes, target) && isRegionTarget(target)) handle.setFocus(target);
+      if (!findJumpTarget(getDoc(), target) && isRegionTarget(target)) handle.setFocus(target);
       else jumpTo(target, id);
       return;
     }
@@ -6875,7 +6904,7 @@ export function createMapView(
           </g>`;
               }
               if (piece.kind === 'jump') {
-                const ok = !!findJumpTarget(doc.nodes, piece.id) || isRegionTarget(piece.id);
+                const ok = !!findJumpTarget(doc, piece.id) || isRegionTarget(piece.id);
                 const g = `<g class="map-jump-hit${ok ? '' : ' is-broken'}" data-jump="${esc(piece.id)}"${ok ? '' : ' aria-disabled="true"'} transform="translate(${at} ${textCentreY})" cursor="${ok ? 'pointer' : 'default'}">
             <title>${esc(piece.id)}</title>
             <rect x="0" y="-11" width="${piece.w}" height="20" fill="transparent"/>
@@ -7001,6 +7030,10 @@ export function createMapView(
         setDoc,
         onChange,
         paint: () => paint(),
+        focusAnchor: (anchor) => {
+          const owner = nodeForFocusRef(getDoc(), anchor);
+          if (owner) setFocusId(vkey(owner));
+        },
         pushUndo: pushDataStep,
         undo: undoMapEdit,
         editData: opts.onEditData,
@@ -9153,7 +9186,8 @@ export function createMapView(
     sessionIndex: () => { syncIndex(); return viewIndex; },
     setFocus: (id: string) => {
       userCamGesture = false;
-      const t = handle.revealScoped(id);
+      const node = id ? nodeForFocusRef(getDoc(), id) : null;
+      const t = handle.revealScoped(node ? vkey(node) : id);
       const key = sessionFocus(t) || t;
       // After the host paint, which can put a held camera back.
       if (regionFocus) {
