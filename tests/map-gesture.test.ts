@@ -11,6 +11,8 @@ import {
   pinchFrame,
   retargetZoom,
   decayVelocity,
+  doubleTapWindow,
+  primaryClick,
   inertiaEligible,
   isDoubleTap,
   isTwoFingerTap,
@@ -179,6 +181,13 @@ describe('wheel', () => {
     ).toBe(false);
     expect(isDoubleTap(200, 10)).toBe(true);
     expect(isDoubleTap(400, 10)).toBe(false);
+    expect(isDoubleTap(400, 10, 500)).toBe(true);
+    expect(isDoubleTap(500, 10, 500)).toBe(true);
+    expect(isDoubleTap(501, 10, 500)).toBe(false);
+    expect(doubleTapWindow('mouse')).toBe(500);
+    expect(doubleTapWindow('')).toBe(500);
+    expect(doubleTapWindow('touch')).toBe(300);
+    expect(doubleTapWindow('pen')).toBe(300);
     expect(panIsClick(0)).toBe(true);
     expect(panIsClick(12)).toBe(true);
     expect(panIsClick(30)).toBe(true);
@@ -192,6 +201,24 @@ describe('wheel', () => {
         scaleLive: false,
       }),
     ).toBe(true);
+  });
+
+  it('keeps a mouse click on a touch screen', () => {
+    const fine = primaryClick({ pointerType: 'mouse', button: 0, coarse: false });
+    const coarse = primaryClick({ pointerType: 'mouse', button: 0, coarse: true });
+    expect(coarse).toEqual(fine);
+    expect(coarse).toEqual({ primary: true, mouse: true, cancelClick: false, onLift: false });
+    expect(primaryClick({ pointerType: 'mouse', button: 2, coarse: true }).primary).toBe(false);
+    expect(primaryClick({ pointerType: '', coarse: true })).toEqual(fine);
+    const touch = primaryClick({ pointerType: 'touch', button: 0, coarse: true });
+    expect(touch).toEqual({ primary: true, mouse: false, cancelClick: true, onLift: true });
+    expect(primaryClick({ pointerType: 'pen', button: 0, coarse: true })).toEqual({
+      primary: true,
+      mouse: false,
+      cancelClick: false,
+      onLift: false,
+    });
+    expect(primaryClick({ pointerType: 'pen', button: 2 }).primary).toBe(false);
   });
 
   it('restores wheel-zoom when asked', () => {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.37 — 2026-12-16
+
+A double-click zooms toward that point. The second click still counts when it comes at a normal pace, including while it is held down. On a touch screen the second click is kept. A click that follows a finger is still ignored.
+
+A left click while picking a wire adds that pin. On a touch screen the same press adds the pin, and it does not stop at focusing the board. A mouse on that screen stays a mouse click.
+
 ## 0.7.36 — 2026-12-16
 
 Pin boards in a circuit sit where the outline puts them. A child is to the right of its parent, and siblings share a column. That layout is there before any wire is written. A loom does not move a board. The wires are drawn on that layout.

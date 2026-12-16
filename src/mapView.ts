@@ -35,10 +35,12 @@ import {
   anchorPan,
   anchorPinch,
   nextGestureMode,
+  doubleTapWindow,
   inertiaEligible,
   isDoubleTap,
   isTwoFingerTap,
   panIsClick,
+  primaryClick,
   mid,
   panFrame,
   pinchFrame,
@@ -7824,7 +7826,20 @@ export function createMapView(
     // -Infinity, not 0: a mouse press in the first 700 ms of the page is not a finger echo.
     let lastFingerDown = -Infinity;
     let samples: { t: number; x: number; y: number }[] = [];
-    let lastTap = { t: 0, x: 0, y: 0 };
+    /** Previous click's press, in host px. A real pan clears it. */
+    let lastTap = { t: 0, x: 0, y: 0, type: 'mouse' };
+    /** This gesture's press. The double-click decision uses it, not the lift. */
+    let pressDown: {
+      t: number;
+      x: number;
+      y: number;
+      cx: number;
+      cy: number;
+      type: string;
+      onPin: boolean;
+    } | null = null;
+    /** Second press landed on the previous click, inside that pointer's window. */
+    let armedDouble = false;
     let firstDownAt = 0;
     let secondDownAt = 0;
     let pinchScaleLive = false;
@@ -8313,7 +8328,8 @@ export function createMapView(
       // its contextmenu opens the menu.
       if (altPressKind({ button: e.button, buttons: e.buttons, pointerType: type }) === 'alt' || e.button > 1) return;
       const coarse = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
-      const finger = type === 'touch' || (coarse && type === 'mouse' && e.button === 0);
+      const click = primaryClick({ pointerType: type, button: e.button, coarse });
+      const finger = click.onLift;
       const onControl = !!target?.closest?.(
         '.map-fold-hit, .map-fold-indicator, .map-task-hit, .map-task-glyph, .map-body-more-hit, .map-thread-hit, .map-note-link-hit, .map-jump-hit, .map-link-hit',
       );
@@ -8359,6 +8375,9 @@ export function createMapView(
         e.preventDefault();
         return;
       }
+      // A mouse event just after a real touch is that finger's ghost click.
+      // The mouse itself must not arm the guard, or the second click of a
+      // double-click never arrives on a touch screen.
       if (type === 'mouse' && performance.now() - lastFingerDown < 700) return;
       const sel =
         typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
@@ -8379,8 +8398,8 @@ export function createMapView(
         armSelectionGuard();
         if (sel && sel.rangeCount > 0 && !sel.isCollapsed) clearSelectionForMapPan(sel);
       }
-      if (finger) {
-        lastFingerDown = performance.now();
+      if (type === 'touch') lastFingerDown = performance.now();
+      if (click.cancelClick) {
         e.preventDefault();
         // Lazy capture (0.2.30): recognise() captures the drivers once a pan
         // or pinch is recognised. Capturing here would retarget the tap's
@@ -8402,6 +8421,23 @@ export function createMapView(
       focusMapForKeys();
       if (pointers.size === 0) {
         firstDownAt = performance.now();
+        const down = localPt(e);
+        armedDouble =
+          doubleTapOn &&
+          isDoubleTap(
+            firstDownAt - lastTap.t,
+            Math.hypot(down.x - lastTap.x, down.y - lastTap.y),
+            doubleTapWindow(type),
+          );
+        pressDown = {
+          t: firstDownAt,
+          x: down.x,
+          y: down.y,
+          cx: e.clientX,
+          cy: e.clientY,
+          type,
+          onPin: !!target?.closest?.('.map-pin[data-pin-anchor]'),
+        };
         gestureCam = { x: cam.x, y: cam.y, k: cam.k };
         gestureUserCam = userCamGesture;
       } else if (pointers.size === 1) secondDownAt = performance.now();
@@ -8411,8 +8447,9 @@ export function createMapView(
       const control = (target as Element | null)?.closest?.(
         '.map-fold-hit, .map-fold-indicator, .map-task-hit, .map-task-glyph, .map-body-more-hit, .map-thread-hit, .map-note-link-hit, .map-jump-hit, .map-link-hit, .map-width-hit',
       );
+      const onPin = !!target?.closest?.('.map-pin[data-pin-anchor]');
       const selectId =
-        finger && nodeEl && !control ? nodeEl.getAttribute('data-sid') || '' : '';
+        click.onLift && nodeEl && !control && !onPin ? nodeEl.getAttribute('data-sid') || '' : '';
       const hit =
         isTapPointer(type) && nodeEl && control && !control.matches('.map-width-hit')
           ? control
@@ -8441,8 +8478,8 @@ export function createMapView(
       } else if (
         count === 1 &&
         nodeMenuOn &&
-        finger &&
-        type !== 'mouse' &&
+        click.onLift &&
+        type === 'touch' &&
         nodeEl &&
         !control &&
         !onLabel &&
@@ -8708,6 +8745,7 @@ export function createMapView(
         pinch = null;
         pan = null;
         endPanGuard();
+        if (panned || wasPinch) lastTap = { t: 0, x: 0, y: 0, type: 'mouse' };
         if (
           twoFingerZoomOut &&
           wasPinch &&
@@ -8723,17 +8761,18 @@ export function createMapView(
           zoomAt(rect.left + had.x, rect.top + had.y, 0.5);
           springBack();
         } else if (
-          doubleTapOn &&
-          !(e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]') &&
+          armedDouble &&
+          pressDown &&
+          !pressDown.onPin &&
           !panned &&
           !wasPinch &&
-          panIsClick(moved) &&
-          isDoubleTap(now - lastTap.t, Math.hypot(had.x - lastTap.x, had.y - lastTap.y))
+          panIsClick(moved)
         ) {
-          const rect = host.getBoundingClientRect();
-          zoomAt(rect.left + had.x, rect.top + had.y, 2);
+          // Zoom toward the second press. The lift can sit a few pixels away
+          // after the pan slop, and that press's hold is not part of the gap.
+          zoomAt(pressDown.cx, pressDown.cy, 2);
           springBack();
-          lastTap = { t: 0, x: 0, y: 0 };
+          lastTap = { t: 0, x: 0, y: 0, type: 'mouse' };
         } else if (!panned && !wasPinch) {
           // Touch / pen tap on an in-map handle: activate now. After a fling
           // the browser can drop the click for a few hundred ms (0.2.30).
@@ -8754,7 +8793,12 @@ export function createMapView(
               activateNodeHit(g, had.hit, e);
             }
           }
-          if (
+          const pinAnchor = (e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]')?.getAttribute('data-pin-anchor') || '';
+          const liftClick = primaryClick({ pointerType: had.type, button: 0, coarse: window.matchMedia?.('(pointer: coarse)')?.matches ?? false });
+          if (pinAnchor && pressDown?.onPin && panIsClick(moved) && liftClick.onLift) {
+            netUi?.pressPin(pinAnchor);
+            swallow = armSwallow(now, e.clientX, e.clientY);
+          } else if (
             had.selectId &&
             !labelTextHold &&
             moved <= slopPx(had.type)
@@ -8768,7 +8812,9 @@ export function createMapView(
           }
           labelTextHold = false;
           clearTouchSelect();
-          lastTap = { t: now, x: had.x, y: had.y };
+          if (pressDown) {
+            lastTap = { t: pressDown.t, x: pressDown.x, y: pressDown.y, type: pressDown.type };
+          }
           settleCam();
         } else if (skipFling || wasPinch || gestureHadTwo || !maybeInertia(had.type)) {
           // No glide from any gesture that had two fingers down.
@@ -8777,6 +8823,8 @@ export function createMapView(
         samples = [];
         pinchScaleLive = false;
         gestureHadTwo = false;
+        armedDouble = false;
+        pressDown = null;
       }
     };
     host.addEventListener('pointerup', endPointer, { signal });

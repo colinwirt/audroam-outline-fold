@@ -254,11 +254,52 @@ export function velocityFromSamples(
   return { vx: (b.x - a.x) / dt, vy: (b.y - a.y) / dt, sinceLastMoveMs: since };
 }
 
+/** Touch double-tap window. A mouse double-click uses {@link MOUSE_DOUBLE_CLICK_MS}. */
 export const DOUBLE_TAP_MS = 300;
+/** Gap a mouse double-click still counts across. The second press's hold is not part of it. */
+export const MOUSE_DOUBLE_CLICK_MS = 500;
 export const DOUBLE_TAP_PX = 30;
 
-export function isDoubleTap(dtMs: number, distPx: number): boolean {
-  return dtMs > 0 && dtMs <= DOUBLE_TAP_MS && distPx <= DOUBLE_TAP_PX;
+/** Touch and pen stay on the short window. A mouse, or a press with no type, uses the longer one. */
+export function doubleTapWindow(pointerType: string | undefined): number {
+  return !pointerType || pointerType === 'mouse' ? MOUSE_DOUBLE_CLICK_MS : DOUBLE_TAP_MS;
+}
+
+export interface PrimaryClick {
+  /** Button 0. A right-click and a pen barrel press are not. */
+  primary: boolean;
+  /** A mouse, including a mouse on a touch screen. An empty type counts as a mouse. */
+  mouse: boolean;
+  /** Call preventDefault on pointerdown. A mouse must keep its click. */
+  cancelClick: boolean;
+  /** Run the action on pointerup. A mouse waits for the click. */
+  onLift: boolean;
+}
+
+/**
+ * A left / primary press. A mouse on a touch screen stays a mouse: the click
+ * is kept, and the lift does not stand in for it. A touch runs on the lift,
+ * because cancelling pointerdown drops the click. `coarse` is the screen's
+ * `(pointer: coarse)` match and does not reclassify a mouse. A pen is neither:
+ * its handles already run on pointerup.
+ */
+export function primaryClick(opts: { pointerType?: string; button?: number; coarse?: boolean }): PrimaryClick {
+  const type = opts.pointerType || 'mouse';
+  const button = opts.button ?? 0;
+  const primary = button === 0;
+  const mouse = type !== 'touch' && type !== 'pen';
+  const touch = type === 'touch' && primary;
+  void opts.coarse;
+  return {
+    primary,
+    mouse,
+    cancelClick: touch,
+    onLift: touch,
+  };
+}
+
+export function isDoubleTap(dtMs: number, distPx: number, windowMs = DOUBLE_TAP_MS): boolean {
+  return dtMs > 0 && dtMs <= windowMs && distPx <= DOUBLE_TAP_PX;
 }
 
 /**

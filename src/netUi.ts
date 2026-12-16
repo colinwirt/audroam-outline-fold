@@ -42,6 +42,11 @@ export interface NetUi {
   select(net: string | null, how?: { pan?: boolean }): void;
   /** Right-click menu for one pin: wire, outlet, through-hole, bus, colour name. */
   openPin(anchor: string, clientX: number, clientY: number): void;
+  /**
+   * Left press on a pin. Pick mode adds or removes it. Otherwise the pin's
+   * wire is selected. A following click of the same press is ignored.
+   */
+  pressPin(anchor: string): void;
   readonly selected: string | null;
 }
 
@@ -561,6 +566,25 @@ export function attachNetUi(h: NetUiHost): NetUi {
     parent.append(toggle);
   }
 
+  let pinPressedAt = 0;
+
+  function pressPin(anchor: string): void {
+    pinPressedAt = performance.now();
+    if (pick) {
+      togglePickPin(anchor);
+      return;
+    }
+    const net = netOfPin(anchor);
+    if (net) select(net, { pan: false });
+    else {
+      select(null);
+      menuPin = anchor;
+      pinMenuName.textContent = anchor;
+      pinMenu.hidden = readOnlyHere();
+    }
+    h.focusAnchor?.(anchor);
+  }
+
   host.addEventListener(
     'click',
     (e) => {
@@ -573,6 +597,12 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (!t || t.closest('.of-net-bar, .of-net-pick, .of-wires-panel, .of-pin-menu')) return;
       const pin = t.closest<SVGGElement>('.map-pin[data-pin-anchor]');
       const wire = t.closest<SVGElement>('.map-pin-wire-hit');
+      if (pin && performance.now() - pinPressedAt < 500) {
+        pinPressedAt = 0;
+        e.preventDefault();
+        e.stopPropagation();
+        return;
+      }
       if (pick) {
         if (pin) {
           e.preventDefault();
@@ -593,16 +623,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (pin) {
         e.preventDefault();
         e.stopPropagation();
-        const anchor = pin.getAttribute('data-pin-anchor')!;
-        const net = netOfPin(anchor);
-        if (net) select(net, { pan: false });
-        else {
-          select(null);
-          menuPin = anchor;
-          pinMenuName.textContent = anchor;
-          pinMenu.hidden = readOnlyHere();
-        }
-        h.focusAnchor?.(anchor);
+        pressPin(pin.getAttribute('data-pin-anchor')!);
         return;
       }
       if (!t.closest('.of-wires-toggle')) {
@@ -770,6 +791,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
     },
     select,
     openPin,
+    pressPin,
     get selected() {
       return selected;
     },

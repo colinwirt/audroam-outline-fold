@@ -65,13 +65,40 @@ async function frames(): Promise<void> {
   await new Promise((r) => requestAnimationFrame(() => r(0)));
 }
 
-async function drift(host: HTMLElement, x: number, y: number, dx: number): Promise<{ x: number; y: number }> {
-  host.dispatchEvent(ptr('pointerdown', x, y));
-  host.dispatchEvent(ptr('pointermove', x + dx, y));
+async function drift(
+  host: HTMLElement,
+  x: number,
+  y: number,
+  dx: number,
+  pointerType = 'mouse',
+  holdMs = 0,
+): Promise<{ x: number; y: number }> {
+  const extra = { pointerType };
+  host.dispatchEvent(ptr('pointerdown', x, y, extra));
+  host.dispatchEvent(ptr('pointermove', x + dx, y, extra));
   await frames();
+  if (holdMs) await new Promise((r) => setTimeout(r, holdMs));
   const lift = { x: x + dx, y };
-  host.dispatchEvent(ptr('pointerup', lift.x, lift.y));
+  host.dispatchEvent(ptr('pointerup', lift.x, lift.y, extra));
   return lift;
+}
+
+function coarsePointer(): () => void {
+  const orig = window.matchMedia.bind(window);
+  window.matchMedia = (query: string) =>
+    ({
+      matches: query.includes('pointer: coarse'),
+      media: query,
+      onchange: null,
+      addListener() {},
+      removeListener() {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatchEvent() { return false; },
+    }) as MediaQueryList;
+  return () => {
+    window.matchMedia = orig;
+  };
 }
 
 function parentNode(host: HTMLElement): Element {
@@ -111,4 +138,106 @@ it('hand mode zooms on a double-click that drifted into a pan', async () => {
   await new Promise((r) => setTimeout(r, 30));
   await drift(host, at.x + 2, at.y + 1, 8);
   expect(mv.cam.k).toBeGreaterThan(before);
+});
+
+it('zooms when the second click is held past the old release-to-release window', async () => {
+  const { host, mv } = mount('- Parent\n  - Child\n');
+  const before = mv.cam.k;
+  const at = panPoint(host);
+  await drift(host, at.x, at.y, 4);
+  await new Promise((r) => setTimeout(r, 120));
+  await drift(host, at.x + 6, at.y - 4, 4, 'mouse', 250);
+  expect(mv.cam.k).toBeGreaterThan(before);
+});
+
+it('zooms a mouse double-click on a coarse pointer', async () => {
+  const restore = coarsePointer();
+  try {
+    const { host, mv } = mount('- Parent\n  - Child\n');
+    const before = mv.cam.k;
+    const at = panPoint(host);
+    await drift(host, at.x, at.y, 2);
+    await new Promise((r) => setTimeout(r, 40));
+    await drift(host, at.x + 3, at.y + 2, 2);
+    expect(mv.cam.k).toBeGreaterThan(before);
+  } finally {
+    restore();
+  }
+});
+
+it('a touch double-tap past 300ms does not zoom', async () => {
+  const { host, mv } = mount('- Parent\n  - Child\n');
+  const before = mv.cam.k;
+  const at = panPoint(host);
+  await drift(host, at.x, at.y, 2, 'touch');
+  await new Promise((r) => setTimeout(r, 340));
+  await drift(host, at.x + 2, at.y, 2, 'touch');
+  expect(mv.cam.k).toBe(before);
+});
+
+it('a mouse click just after a touch is not the second half of a double-click', async () => {
+  const { host, mv } = mount('- Parent\n  - Child\n');
+  const before = mv.cam.k;
+  const at = panPoint(host);
+  await drift(host, at.x, at.y, 2, 'touch');
+  await new Promise((r) => setTimeout(r, 30));
+  await drift(host, at.x, at.y, 2);
+  await new Promise((r) => setTimeout(r, 30));
+  await drift(host, at.x + 2, at.y, 2);
+  expect(mv.cam.k).toBe(before);
+});
+
+const PINS = '- Green <p:a@e> <id:green>\n- Board <p:k@w> <id:board>\n';
+
+function pinEl(host: HTMLElement, anchor: string): Element {
+  const pin = host.querySelector('.map-pin[data-pin-anchor="' + anchor + '"]');
+  if (!pin) throw new Error('missing pin ' + anchor);
+  return pin;
+}
+
+/** Browser order: a pointerdown that called preventDefault does not produce a click. */
+function press(el: Element, pointerType = 'mouse'): void {
+  const down = ptr('pointerdown', 80, 80, { pointerType });
+  el.dispatchEvent(down);
+  el.dispatchEvent(ptr('pointerup', 80, 80, { pointerType }));
+  if (!down.defaultPrevented) el.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 80, clientY: 80, button: 0 }));
+}
+
+it('a left click while picking adds the pin on a coarse pointer', () => {
+  const restore = coarsePointer();
+  try {
+    const { host } = mount(PINS);
+    pinEl(host, 'green.a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40, button: 2 }));
+    const start = host.querySelector('.of-pin-menu.is-detail button');
+    if (!start || start.textContent !== 'New wire') throw new Error('New wire was not offered');
+    start.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 1');
+    press(pinEl(host, 'board.k'));
+    expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
+  } finally {
+    restore();
+  }
+});
+
+it('a touch on a pin while picking adds that pin', () => {
+  const { host } = mount(PINS);
+  pinEl(host, 'green.a').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40, button: 2 }));
+  const start = host.querySelector('.of-pin-menu.is-detail button');
+  if (!start || start.textContent !== 'New wire') throw new Error('New wire was not offered');
+  start.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+  press(pinEl(host, 'board.k'), 'touch');
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 2');
+});
+
+it('a pan breaks the double-click, and the next click does not zoom', async () => {
+  const { host, mv } = mount('- Parent\n  - Child\n');
+  const before = mv.cam.k;
+  const at = panPoint(host);
+  await drift(host, at.x, at.y, 4);
+  await new Promise((r) => setTimeout(r, 40));
+  await drift(host, at.x, at.y, 48);
+  expect(mv.cam.k).toBe(before);
+  await new Promise((r) => setTimeout(r, 40));
+  await drift(host, at.x + 2, at.y, 4);
+  expect(mv.cam.k).toBe(before);
 });
