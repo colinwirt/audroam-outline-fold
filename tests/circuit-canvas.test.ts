@@ -3,7 +3,7 @@ import { expect, it } from 'vitest';
 import { createMapView, parse } from '../src/index.js';
 import { readNetRecords } from '../src/netEdits.js';
 
-it('draws pin boards on one canvas, with hole targets and no fold handle', () => {
+it('draws pin boards with hole targets and no fold handle, and no circuit outline', () => {
   document.body.innerHTML = '';
   const doc = parse([
     '- Station',
@@ -31,20 +31,8 @@ it('draws pin boards on one canvas, with hole targets and no fold handle', () =>
     setFocusId: () => {},
   });
   mv.paint();
-  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
-  expect(canvases.length).toBeGreaterThan(0);
-  const onCanvas = (id: string) => canvases.some((c) => {
-    const node = [...host.querySelectorAll('.map-node')].find((n) => n.querySelector('.map-board-id')?.textContent === id);
-    const pill = node?.querySelector('.map-pill');
-    if (!pill) return false;
-    const x = Number(pill.getAttribute('x')) + Number(pill.getAttribute('width')) / 2;
-    const y = Number(pill.getAttribute('y')) + Number(pill.getAttribute('height')) / 2;
-    const cx = Number(c.getAttribute('x'));
-    const cy = Number(c.getAttribute('y'));
-    return x >= cx && x <= cx + Number(c.getAttribute('width')) && y >= cy && y <= cy + Number(c.getAttribute('height'));
-  });
-  expect(onCanvas('board')).toBe(true);
-  expect(onCanvas('sup')).toBe(true);
+  expect(host.querySelector('.map-circuit-canvas')).toBeNull();
+  expect(host.querySelector('.map-cloud')).toBeNull();
   const board = [...host.querySelectorAll<SVGGElement>('.map-node.is-circuit-board')].find((n) => n.querySelector('.map-board-id')?.textContent === 'board');
   expect(board).toBeTruthy();
   expect(board!.querySelector('.map-fold-indicator')).toBeNull();
@@ -56,7 +44,7 @@ it('draws pin boards on one canvas, with hole targets and no fold handle', () =>
   expect(plain?.querySelector('.map-fold-indicator')).toBeTruthy();
 });
 
-it('sibling branches keep separate canvases, and a nested pin chain stays on one', () => {
+it('boards draw with no circuit outline, and a cloud on the parent is the boundary', () => {
   document.body.innerHTML = '';
   const doc = parse([
     '- Station 1 Landing',
@@ -85,31 +73,35 @@ it('sibling branches keep separate canvases, and a nested pin chain stays on one
     setFocusId: () => {},
   });
   mv.paint();
-  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
-  const box = (id: string) => {
-    const pill = host.querySelector<SVGRectElement>(`.map-node[data-id="${id}"] .map-pill`);
-    if (!pill) return null;
-    const x = Number(pill.getAttribute('x'));
-    const y = Number(pill.getAttribute('y'));
-    return { x: x + Number(pill.getAttribute('width')) / 2, y: y + Number(pill.getAttribute('height')) / 2 };
-  };
-  const covers = (canvas: SVGRectElement, id: string) => {
-    const at = box(id);
-    expect(at).toBeTruthy();
-    const x = Number(canvas.getAttribute('x'));
-    const y = Number(canvas.getAttribute('y'));
-    const w = Number(canvas.getAttribute('width'));
-    const h = Number(canvas.getAttribute('height'));
-    return at!.x >= x && at!.x <= x + w && at!.y >= y && at!.y <= y + h;
-  };
+  expect(host.querySelector('.map-circuit-canvas')).toBeNull();
+  expect(host.querySelector('.map-cloud')).toBeNull();
   for (const id of ['molex', 'sup', 'bus', 'brk']) {
-    expect(canvases.some((c) => covers(c, id))).toBe(true);
+    expect(host.querySelector(`.map-node[data-id="${id}"]`)).toBeTruthy();
   }
-  for (const c of canvases) {
-    const power = covers(c, 'sup') || covers(c, 'bus');
-    const other = covers(c, 'molex') || covers(c, 'brk');
-    expect(power && other).toBe(false);
-  }
+
+  document.body.innerHTML = '';
+  const clouded = parse([
+    '- Station 1 Landing <cloud>',
+    '  - Molex <p:a@e> <id:molex>',
+    '- wifi',
+    '  - 12V <p:v@e> <id:sup>',
+    '',
+  ].join('\n'), { sessionIds: true });
+  const host2 = document.createElement('div');
+  Object.defineProperty(host2, 'clientWidth', { value: 1200 });
+  Object.defineProperty(host2, 'clientHeight', { value: 800 });
+  document.body.append(host2);
+  createMapView(host2, {
+    getDoc: () => clouded,
+    setDoc: () => {},
+    getLayout: () => layout,
+    getFocusId: () => '',
+    setFocusId: () => {},
+  }).paint();
+  expect(host2.querySelector('.map-circuit-canvas')).toBeNull();
+  const clouds = [...host2.querySelectorAll('.map-cloud')];
+  expect(clouds).toHaveLength(1);
+  expect(clouds[0]!.getAttribute('data-cloud')).toBeTruthy();
 });
 
 it('a plain branch below a circuit stays outside that canvas', () => {
@@ -150,19 +142,10 @@ it('a plain branch below a circuit stays outside that canvas', () => {
     const h = Number(el!.getAttribute('height'));
     return { x, y, w, h, r: x + w, b: y + h };
   };
-  const hits = (a: { x: number; y: number; r: number; b: number }, c: SVGRectElement) => {
-    const x = Number(c.getAttribute('x'));
-    const y = Number(c.getAttribute('y'));
-    const r = x + Number(c.getAttribute('width'));
-    const b = y + Number(c.getAttribute('height'));
-    return a.x < r - 0.5 && x < a.r - 0.5 && a.y < b - 0.5 && y < a.b - 0.5;
-  };
-  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
-  expect(canvases.length).toBeGreaterThan(0);
-  for (const id of ['dig', 'mic']) {
-    const box = pill(id);
-    expect(canvases.some((c) => hits(box, c))).toBe(false);
-  }
+  expect(host.querySelector('.map-circuit-canvas')).toBeNull();
+  expect(host.querySelector('.map-cloud')).toBeNull();
+  expect(pill('dig').w).toBeGreaterThan(0);
+  expect(pill('mic').w).toBeGreaterThan(0);
 });
 
 it('a click on a hole mark writes that seat on the wire', () => {

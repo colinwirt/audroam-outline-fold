@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.44 — 2026-12-17
+
+A plain chain keeps the ordinary column gap on a map that also has boards. A circuit draws no outline of its own. A cloud on the parent is the boundary, and only when that parent has one. A finger fold stays folded when the phone's follow-up click arrives after a long layout.
+
 ## 0.7.43 — 2026-12-17
 
 A circuit canvas follows its boards. The gap between two boards is filled only where they face each other, so the space under a shorter board stays clear.

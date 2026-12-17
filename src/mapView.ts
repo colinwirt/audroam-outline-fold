@@ -1980,7 +1980,10 @@ export function autoPackPositions(
       return pillSpan(frames[frames.length - 1]!).bottom - top;
     }
 
-    const childGroupLeft = groupLeft + painted.w + useGap;
+    // Wire room is the gap between boards. A plain step keeps the ordinary
+    // gap, so a chain with no circuit does not inherit the wire floor.
+    const intoCircuit = kids.some((k) => isPin(k));
+    const childGroupLeft = groupLeft + painted.w + (intoCircuit ? useGap : gapX);
     const childDepth = n.cloud ? depth + 1 : depth;
     const innerTop = top + band.top;
     if (owned.length) {
@@ -7014,63 +7017,9 @@ export function createMapView(
     const edgeSvg =
       (casing ? edges.map((e) => mapEdgeCasingSvg(e.d)).join('') : '') +
       edges.map((e) => mapEdgeSvg(e.d, { timeLeaf: e.timeLeaf, colour: e.colour })).join('');
-    // One canvas per plain ancestor. Pin boards nested under that ancestor share
-    // it. A sibling branch with its own boards gets its own canvas, so the area
-    // does not cover the notes that sit between the two circuits.
-    const pinBoards = nodes.filter((n) => n.pinBox);
-    let circuitSvg = '';
-    if (pinBoards.length) {
-      const parentOf = new Map<OutlineNode, OutlineNode>();
-      const linkParents = (list: OutlineNode[] | undefined, up: OutlineNode | null) => {
-        for (const n of list ?? []) {
-          if (up) parentOf.set(n, up);
-          linkParents(n.children, n);
-        }
-      };
-      linkParents(doc.nodes, null);
-      const pinNode = new Set(pinBoards.map((b) => b.n));
-      const groups = new Map<OutlineNode | null, typeof pinBoards>();
-      for (const b of pinBoards) {
-        let owner: OutlineNode | null = parentOf.get(b.n) ?? null;
-        while (owner && pinNode.has(owner)) owner = parentOf.get(owner) ?? null;
-        const list = groups.get(owner) ?? [];
-        list.push(b);
-        groups.set(owner, list);
-      }
-      const pad = 18;
-      const rectOf = (x: number, y: number, w: number, h: number) =>
-        `<rect class="map-circuit-canvas" x="${x}" y="${y}" width="${w}" height="${h}" rx="22"/>`;
-      const rects: string[] = [];
-      for (const list of groups.values()) {
-        const boxes = list.map((b) => {
-          const left = b.pos.x - b.w / 2 - pad;
-          const top = b.pos.y - b.h / 2 - pad;
-          return { left, top, right: left + b.w + pad * 2, bottom: top + b.h + pad * 2 };
-        });
-        for (const box of boxes) rects.push(rectOf(box.left, box.top, box.right - box.left, box.bottom - box.top));
-        // Fill only the gap where two boards face each other. A tall board does
-        // not paint the empty space under the shorter board beside it.
-        for (let i = 0; i < boxes.length; i++) {
-          for (let j = i + 1; j < boxes.length; j++) {
-            const a = boxes[i]!;
-            const b = boxes[j]!;
-            const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-            const gapLeft = Math.min(a.right, b.right);
-            const gapRight = Math.max(a.left, b.left);
-            if (overlapY > 1 && gapRight - gapLeft > 1) {
-              rects.push(rectOf(gapLeft, Math.max(a.top, b.top), gapRight - gapLeft, overlapY));
-            }
-            const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
-            const gapTop = Math.min(a.bottom, b.bottom);
-            const gapBottom = Math.max(a.top, b.top);
-            if (overlapX > 1 && gapBottom - gapTop > 1) {
-              rects.push(rectOf(Math.max(a.left, b.left), gapTop, overlapX, gapBottom - gapTop));
-            }
-          }
-        }
-      }
-      circuitSvg = rects.join('');
-    }
+    // A circuit does not draw its own outline. A cloud on the parent is the
+    // boundary, and only when that parent has one.
+    const circuitSvg = '';
     const pinSeats = new Map<string, Set<'top' | 'pad' | 'bottom'>>();
     for (const rec of readNetRecords(doc)) {
       for (const pin of rec.pins) {
@@ -8709,8 +8658,6 @@ export function createMapView(
         ignoreNextFoldClick = false;
         delete host.dataset.mapGesture;
       }
-      // A mouse press ends the touch click guard (as in bindTap).
-      if ((e.pointerType || 'mouse') === 'mouse') nodeTouchTapAt = -Infinity;
       if (!isActive()) return;
       const target = e.target as Element | null;
       // The resize popover and in-map controls handle their own taps: no
@@ -8774,9 +8721,11 @@ export function createMapView(
         return;
       }
       // A mouse event just after a real touch is that finger's ghost click.
-      // The mouse itself must not arm the guard, or the second click of a
-      // double-click never arrives on a touch screen.
+      // The window is from the end of the touch, so a fold that blocks the
+      // page for several seconds still drops the click that was waiting.
+      // A later mouse press ends the guard, as bindTap does.
       if (type === 'mouse' && performance.now() - lastFingerDown < 700) return;
+      if (type === 'mouse') nodeTouchTapAt = -Infinity;
       const sel =
         typeof window !== 'undefined' && window.getSelection ? window.getSelection() : null;
       const anchor = sel?.anchorNode ?? null;
@@ -9187,8 +9136,10 @@ export function createMapView(
             });
             if (swallowConsumes(swallow, now, e.clientX, e.clientY)) swallow = null;
             if (tapped && g && had.hit.isConnected) {
-              nodeTouchTapAt = now;
               activateNodeHit(g, had.hit, e);
+              // Start the guard when the fold returns. A long layout must not
+              // let the waiting click through after the 800 ms has already passed.
+              nodeTouchTapAt = performance.now();
             }
           }
           const pinAnchor = (e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]')?.getAttribute('data-pin-anchor') || '';
@@ -9223,6 +9174,7 @@ export function createMapView(
         gestureHadTwo = false;
         armedDouble = false;
         pressDown = null;
+        if (had.type === 'touch' || had.type === 'pen') lastFingerDown = performance.now();
       }
     };
     host.addEventListener('pointerup', endPointer, { signal });

@@ -4,7 +4,7 @@
  * written before the selection moves, so a host that writes the editor text
  * back on a focus change writes the folded note.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createMapView, parse, serialize } from '../src/index.js';
 
 const OPEN = '- Parent\n  - Child\n';
@@ -43,6 +43,7 @@ function mount(onFocus: (id: string) => void) {
     host,
     read: () => doc,
     editor: () => editor,
+    bindGestures: () => mv.bindGestures(),
   };
 }
 
@@ -54,8 +55,20 @@ function handle(host: HTMLElement): Element {
   return hit;
 }
 
-function click(el: Element): void {
-  el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+function click(el: Element, detail = 0): void {
+  el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0, detail }));
+}
+
+function ptr(type: string, pointerType: string): PointerEvent {
+  return new PointerEvent(type, {
+    bubbles: true,
+    button: 0,
+    buttons: type === 'pointerup' ? 0 : 1,
+    pointerId: 1,
+    pointerType,
+    clientX: 20,
+    clientY: 20,
+  });
 }
 
 describe('fold handle', () => {
@@ -75,6 +88,44 @@ describe('fold handle', () => {
     await Promise.resolve();
     expect(view.read().nodes[0]!.collapsed).toBe(false);
     expect(view.editor()).toBe(OPEN);
+  });
+
+  it('a finger fold stays folded when the ghost mouse click arrives', async () => {
+    const view = mount(() => {});
+    view.bindGestures();
+    const hit = handle(view.host);
+    hit.dispatchEvent(ptr('pointerdown', 'touch'));
+    hit.dispatchEvent(ptr('pointerup', 'touch'));
+    expect(view.read().nodes[0]!.collapsed).toBe(true);
+    const live = handle(view.host);
+    live.dispatchEvent(ptr('pointerdown', 'mouse'));
+    click(live, 1);
+    await Promise.resolve();
+    expect(view.read().nodes[0]!.collapsed).toBe(true);
+    expect(view.editor()).toBe('- Parent (+)\n  - Child\n');
+  });
+
+  it('a finger fold stays folded when the ghost click arrives after a long layout', async () => {
+    let t = 1000;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => t);
+    const view = mount(() => { t += 7000; });
+    view.bindGestures();
+    const hit = handle(view.host);
+    hit.dispatchEvent(ptr('pointerdown', 'touch'));
+    hit.dispatchEvent(ptr('pointerup', 'touch'));
+    expect(view.read().nodes[0]!.collapsed).toBe(true);
+    const live = handle(view.host);
+    live.dispatchEvent(ptr('pointerdown', 'mouse'));
+    click(live, 1);
+    await Promise.resolve();
+    expect(view.read().nodes[0]!.collapsed).toBe(true);
+    t += 900;
+    const again = handle(view.host);
+    again.dispatchEvent(ptr('pointerdown', 'mouse'));
+    click(again, 1);
+    await Promise.resolve();
+    expect(view.read().nodes[0]!.collapsed).toBe(false);
+    spy.mockRestore();
   });
 
   it('a pill click focuses and does not fold', async () => {

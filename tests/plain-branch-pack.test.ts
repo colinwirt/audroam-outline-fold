@@ -88,6 +88,30 @@ describe('a plain branch on a map that also has a board', () => {
     }
   });
 
+  it('keeps a plain chain at the ordinary gap when another branch has boards', () => {
+    const doc = parse([
+      '- Dragonfly <id:root>',
+      '  - Charging <id:ch>',
+      '    - Socket 1 <id:sock>',
+      '      - log <id:log>',
+      '  - Supply <p:out@e> <id:sup>',
+      '    - Load <p:in@w> <id:load>',
+      'net.feed/pins: sup.out load.in',
+      '',
+    ].join('\n'));
+    const packed = autoPackPositions(doc, { gapY: 14, gapX: 56, isNodeCollapsed: () => false });
+    const ch = box(doc, packed, 'ch');
+    const sock = box(doc, packed, 'sock');
+    const log = box(doc, packed, 'log');
+    const sup = box(doc, packed, 'sup');
+    const load = box(doc, packed, 'load');
+    expect(sock.left - ch.right).toBeGreaterThan(50);
+    expect(sock.left - ch.right).toBeLessThan(70);
+    expect(log.left - sock.right).toBeGreaterThan(50);
+    expect(log.left - sock.right).toBeLessThan(70);
+    expect(load.left - sup.right).toBeGreaterThanOrEqual(150);
+  });
+
   it('keeps a charging socket off the cells column beside it', () => {
     const doc = parse(beside);
     const packed = autoPackPositions(doc, { gapY: 14, isNodeCollapsed: () => false });
