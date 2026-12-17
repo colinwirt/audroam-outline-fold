@@ -698,15 +698,16 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
     const colourLine = p.colourShow === 'active' && p.colour
       ? `<text class="map-pin-colour" x="${labelX}" y="${p.y + p.h - 1.5}" text-anchor="middle">${escXml(p.colour)}</text>`
       : '';
-    const rail = p.side === 'grid' ? 12 : 0;
     const used = anchor ? opts.seats?.get(anchor) : undefined;
-    const bands = rail
+    const bands = p.side === 'grid'
       ? (['top', 'pad', 'bottom'] as const).map((seat, i) => {
           const by = p.y + (p.h / 3) * i;
+          const bandH = p.h / 3;
           const mark = seat === 'top' ? '^' : seat === 'pad' ? '−' : 'v';
+          const place = seat === 'top' ? 'Top' : seat === 'pad' ? 'Pad' : 'Bottom';
           const on = used?.has(seat) ? ' is-used' : '';
-          return `<rect class="map-pin-seat${on}" data-pin-seat="${seat}" x="${p.x + p.w - rail}" y="${by}" width="${rail}" height="${p.h / 3}" rx="1"/>` +
-            `<text class="map-pin-seat-mark" x="${p.x + p.w - rail / 2}" y="${by + p.h / 3 / 2 + 2.5}" text-anchor="middle">${mark}</text>`;
+          return `<rect class="map-pin-seat${on}" data-pin-seat="${seat}" x="${p.x}" y="${by}" width="${p.w}" height="${bandH}" rx="1"><title>${place}</title></rect>` +
+            `<text class="map-pin-seat-mark" x="${p.x + p.w - 6}" y="${by + bandH / 2 + 2.5}" text-anchor="middle">${mark}</text>`;
         }).join('')
       : '';
     const cell = `<rect class="map-pin-cell" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="2" ry="2"/>${stripe}${one}<text class="map-pin-label" x="${labelX}" y="${p.y + p.h / 2 + 3.5}" text-anchor="middle">${escXml(label)}</text>${colourLine}${bands}`;

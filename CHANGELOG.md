@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.45 — 2026-12-17
+
+Each pad is three landing spots: top, pad, and bottom. A hover names the place and the wire already there. While adding a pin, the bar's ^ − v chooses the landing, and a bus starts on the pad. A tap on the cell uses that choice. Wires already on the net stay where they are.
+
 ## 0.7.44 — 2026-12-17
 
 A plain chain keeps the ordinary column gap on a map that also has boards. A circuit draws no outline of its own. A cloud on the parent is the boundary, and only when that parent has one. A finger fold stays folded when the phone's follow-up click arrives after a long layout.

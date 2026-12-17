@@ -47,7 +47,7 @@ export interface NetUi {
    * Left press on a pin. Pick mode adds or removes it. Otherwise the pin's
    * wire is selected. A following click of the same press is ignored.
    */
-  pressPin(anchor: string): void;
+  pressPin(anchor: string, seat?: string | null): void;
   readonly selected: string | null;
 }
 
@@ -130,8 +130,49 @@ export function attachNetUi(h: NetUiHost): NetUi {
   done.type = 'button';
   const cancel = el('button', '', 'Cancel');
   cancel.type = 'button';
-  banner.append(bannerText, done, cancel);
+  let pickSeat: PinSeat = 'top';
+  const placeName = (seat: string | null) => (seat === 'pad' ? 'Pad' : seat === 'bottom' ? 'Bottom' : 'Top');
+  const seatChoices = (['top', 'pad', 'bottom'] as const).map((seat) => {
+    const b = el('button', 'of-net-pick-seat', seat === 'top' ? '^' : seat === 'pad' ? '−' : 'v');
+    b.type = 'button';
+    b.dataset.seat = seat;
+    b.title = placeName(seat);
+    b.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      pickSeat = seat;
+      showPickSeat();
+    });
+    return b;
+  });
+  const showPickSeat = () => {
+    for (const b of seatChoices) b.setAttribute('aria-pressed', b.dataset.seat === pickSeat ? 'true' : 'false');
+    if (pick) styleSelection();
+  };
+  banner.append(bannerText, ...seatChoices, done, cancel);
   host.append(banner);
+  const seatTip = el('div', 'of-seat-tip');
+  seatTip.hidden = true;
+  host.append(seatTip);
+  host.addEventListener('pointerover', (e) => {
+    const seat = (e.target as Element | null)?.closest?.('[data-pin-seat]');
+    if (!seat || !host.contains(seat)) {
+      seatTip.hidden = true;
+      return;
+    }
+    const anchor = seat.closest('.map-pin')?.getAttribute('data-pin-anchor') ?? '';
+    const which = seat.getAttribute('data-pin-seat');
+    const net = which === 'top' || which === 'pad' || which === 'bottom' ? netAtSeat(anchor, which) : null;
+    seatTip.textContent = net ? `${placeName(which)} · ${[net.colour, net.name].filter(Boolean).join(' ')}` : `${placeName(which)} · empty`;
+    const sr = seat.getBoundingClientRect();
+    const hr = host.getBoundingClientRect();
+    seatTip.hidden = false;
+    seatTip.style.left = Math.max(8, sr.left - hr.left) + 'px';
+    seatTip.style.top = Math.max(8, sr.top - hr.top - 22) + 'px';
+  });
+  host.addEventListener('pointerout', (e) => {
+    if ((e.target as Element | null)?.closest?.('[data-pin-seat]')) seatTip.hidden = true;
+  });
 
   const pinMenu = el('div', 'of-pin-menu');
   pinMenu.hidden = true;
@@ -186,6 +227,16 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return anchor.endsWith('_') ? anchor.slice(0, -1) : anchor;
   }
 
+  /** The net whose wire already ends on this one place, or null when the place is empty. */
+  function netAtSeat(anchor: string, seat: PinSeat): NetRecord | null {
+    const plain = plainPin(anchor);
+    for (const n of nets()) {
+      if (!listsPin(n.pins, plain)) continue;
+      if (seatOf(n, plain) === seat) return n;
+    }
+    return null;
+  }
+
   function seatOf(rec: NetRecord | null | undefined, anchor: string): PinSeat {
     const plain = plainPin(anchor);
     if (anchor.endsWith('_')) return 'bottom';
@@ -225,6 +276,9 @@ export function attachNetUi(h: NetUiHost): NetUi {
     for (const n of svg.querySelectorAll<SVGGElement>('.map-node')) {
       const hasPin = [...n.querySelectorAll('.map-pin')].some((p) => listsPin(pins, p.getAttribute('data-pin-anchor') ?? ''));
       n.classList.toggle('map-net-dim', on && !hasPin && !n.querySelector('.map-pin-box'));
+    }
+    for (const s of svg.querySelectorAll<SVGElement>('.map-pin-seat')) {
+      s.classList.toggle('is-landing', !!pick && s.getAttribute('data-pin-seat') === pickSeat);
     }
     if (pick) {
       for (const p of svg.querySelectorAll<SVGGElement>('.map-pin')) {
@@ -371,10 +425,14 @@ export function attachNetUi(h: NetUiHost): NetUi {
       for (const pin of rec.pins) {
         const plain = plainPin(pin);
         const face = rec.faces[plain];
-        seats[plain] = pin.endsWith('_') || face === 'bottom' ? 'bottom' : face === 'pad' ? 'pad' : bus ? 'pad' : 'top';
+        // A bus pick with no chosen seat is Set as bus: the pins already on
+        // the net land on the pad. + Pin passes the seat, so those wires stay.
+        seats[plain] = pin.endsWith('_') || face === 'bottom' ? 'bottom' : face === 'pad' ? 'pad' : bus && seat === undefined ? 'pad' : 'top';
       }
     }
     if (first) seats[plainPin(first)] = seat ?? (bus ? 'pad' : 'top');
+    pickSeat = seat ?? (bus ? 'pad' : 'top');
+    showPickSeat();
     pick = { net: rec ? rec.name : null, start: JSON.stringify(h.getDoc().trailer ?? null), pins, seats, colour: rec?.colour ?? '', bus };
     bar.hidden = true;
     pinMenu.hidden = true;
@@ -529,7 +587,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (h.undo()) select(name);
       else renderBar();
     }
-    if (t.closest('.of-net-btn') === addPin && selected) startPick(selected, null);
+    if (t.closest('.of-net-btn') === addPin && selected) {
+      const bus = (readDataFields(h.getDoc()).get(`net.${selected}`)?.bus ?? '').trim();
+      startPick(selected, null, !!bus, bus ? 'pad' : undefined);
+    }
   });
 
   const commitRename = () => {
@@ -638,13 +699,31 @@ export function attachNetUi(h: NetUiHost): NetUi {
     pinPop.append(row);
   }
 
-  function pressPin(anchor: string): void {
+  /** Land on one place of a pad. Other places on that pad stay with the nets already there. */
+  function land(anchor: string, seat: PinSeat): void {
+    if (pick) {
+      togglePickPin(anchor, seat);
+      return;
+    }
+    const net = netAtSeat(anchor, seat);
+    if (net) {
+      select(net.name, { pan: false });
+      h.focusAnchor?.(anchor);
+      return;
+    }
+    startPick(null, anchor, false, seat);
+    h.focusAnchor?.(anchor);
+  }
+
+  function pressPin(anchor: string, seat?: string | null): void {
     pinPressedAt = performance.now();
     pinPressedAnchor = anchor;
     const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
     if (node?.getAttribute('data-pin-cell')) {
-      openSeatPop(anchor);
-      if (!pick) h.focusAnchor?.(anchor);
+      // While picking, the bar's ^ − v is the landing. The band under the
+      // pointer is only a few pixels, so a tap must not decide the seat.
+      const chosen = pick ? pickSeat : seat;
+      if (chosen === 'top' || chosen === 'pad' || chosen === 'bottom') land(anchor, chosen);
       return;
     }
     if (pick) {
@@ -688,8 +767,9 @@ export function attachNetUi(h: NetUiHost): NetUi {
         if (pin) {
           e.preventDefault();
           e.stopPropagation();
-          const chosen = t.closest('[data-pin-seat]')?.getAttribute('data-pin-seat');
-          togglePickPin(pin.getAttribute('data-pin-anchor')!, asSeat(chosen, pick.bus ? 'pad' : 'top'));
+          const anchor = pin.getAttribute('data-pin-anchor')!;
+          if (pin.getAttribute('data-pin-cell')) land(anchor, pickSeat);
+          else togglePickPin(anchor, pickSeat);
         }
         return;
       }
@@ -709,11 +789,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
         const seatEl = t.closest('[data-pin-seat]');
         if (seatEl) {
           const seat = asSeat(seatEl.getAttribute('data-pin-seat'), 'top');
-          const net = netListing(anchor);
-          if (net) commit((doc) => setNetPinFace(doc, net, plainPin(anchor), seat));
-          else startPick(null, anchor, false, seat);
+          land(anchor, seat);
           return;
         }
+        if (pin.getAttribute('data-pin-cell')) return;
         pressPin(anchor);
         return;
       }

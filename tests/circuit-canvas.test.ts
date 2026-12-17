@@ -148,7 +148,7 @@ it('a plain branch below a circuit stays outside that canvas', () => {
   expect(pill('mic').w).toBeGreaterThan(0);
 });
 
-it('a click on a hole mark writes that seat on the wire', () => {
+it('a pad is three landing spots, and an empty one does not take the wire already there', () => {
   document.body.innerHTML = '';
   let doc = parse([
     '- Board <p:v1@A1,v2@A2> <id:board>',
@@ -174,10 +174,66 @@ it('a click on a hole mark writes that seat on the wire', () => {
     setFocusId: () => {},
   });
   mv.paint();
-  const seat = host.querySelector('.map-pin[data-pin-anchor="board.v2"] [data-pin-seat="bottom"]');
-  expect(seat).toBeTruthy();
-  seat!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+  const pin = host.querySelector('.map-pin[data-pin-anchor="board.v2"]');
+  const cell = pin?.querySelector('.map-pin-cell');
+  const bottom = pin?.querySelector('[data-pin-seat="bottom"]');
+  const top = pin?.querySelector('[data-pin-seat="top"]');
+  expect(bottom).toBeTruthy();
+  expect(Number(bottom!.getAttribute('width'))).toBe(Number(cell!.getAttribute('width')));
+  top!.dispatchEvent(new Event('pointerover', { bubbles: true }));
+  expect(host.querySelector('.of-seat-tip')?.textContent).toBe('Top · red n7');
+  bottom!.dispatchEvent(new Event('pointerover', { bubbles: true }));
+  expect(host.querySelector('.of-seat-tip')?.textContent).toBe('Bottom · empty');
+  bottom!.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
   const rec = readNetRecords(doc).find((n) => n.name === 'n7');
   expect(rec?.faces['board.v1']).toBe('pad');
-  expect(rec?.faces['board.v2']).toBe('bottom');
+  expect(rec?.faces['board.v2']).toBeUndefined();
+  expect(rec?.pins).toContain('board.v2');
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 1');
+});
+
+it('adding a pin to a bus lands on the pad from the bar, even when the click hits the top of the cell', () => {
+  document.body.innerHTML = '';
+  let doc = parse([
+    '- Board <p:v1@A1,v2@A2,v3@A3> <id:board>',
+    '',
+    '--- data ---',
+    'board/grid: 1x3',
+    'net.n7/colour: red',
+    'net.n7/pins: board.v1 board.v2',
+    'net.n7/face: board.v1 pad',
+    'net.n7/bus: board.A1..A2',
+    '---',
+    '',
+  ].join('\n'), { sessionIds: true });
+  const host = document.createElement('div');
+  Object.defineProperty(host, 'clientWidth', { value: 900 });
+  Object.defineProperty(host, 'clientHeight', { value: 600 });
+  document.body.append(host);
+  const layout = { version: 1, nodes: {}, _source: 'auto-pack' };
+  const mv = createMapView(host, {
+    getDoc: () => doc,
+    setDoc: (d) => { doc = d; },
+    getLayout: () => layout,
+    getFocusId: () => '',
+    setFocusId: () => {},
+  });
+  mv.paint();
+  const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+  click(host.querySelector('.map-pin[data-pin-anchor="board.v2"] [data-pin-seat="top"]')!);
+  const add = [...host.querySelectorAll('.of-net-bar .of-net-btn')].find((b) => b.textContent === '+ Pin');
+  click(add!);
+  const pressed = [...host.querySelectorAll('.of-net-pick-seat')].filter((b) => b.getAttribute('aria-pressed') === 'true');
+  expect(pressed.map((b) => b.textContent)).toEqual(['−']);
+  const landing = [...host.querySelectorAll('.map-pin-seat.is-landing')].map((s) => s.getAttribute('data-pin-seat'));
+  expect(landing).toEqual(['pad', 'pad', 'pad']);
+  click(host.querySelector('.map-pin[data-pin-anchor="board.v3"] [data-pin-seat="top"]')!);
+  expect(host.querySelector('.of-net-pick-text')?.textContent).toBe('Picking · 3');
+  const done = [...host.querySelectorAll('.of-net-pick button')].find((b) => b.textContent === 'Done');
+  click(done!);
+  const rec = readNetRecords(doc).find((n) => n.name === 'n7');
+  expect(rec?.pins).toEqual(['board.v1', 'board.v2', 'board.v3']);
+  expect(rec?.faces['board.v1']).toBe('pad');
+  expect(rec?.faces['board.v2']).toBeUndefined();
+  expect(rec?.faces['board.v3']).toBe('pad');
 });

@@ -9145,7 +9145,7 @@ export function createMapView(
           const pinAnchor = (e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]')?.getAttribute('data-pin-anchor') || '';
           const liftClick = primaryClick({ pointerType: had.type, button: 0, coarse: window.matchMedia?.('(pointer: coarse)')?.matches ?? false });
           if (pinAnchor && pressDown?.onPin && panIsClick(moved) && liftClick.onLift) {
-            netUi?.pressPin(pinAnchor);
+            netUi?.pressPin(pinAnchor, (e.target as Element | null)?.closest?.('[data-pin-seat]')?.getAttribute('data-pin-seat'));
             swallow = armSwallow(now, e.clientX, e.clientY);
           } else if (
             had.selectId &&
