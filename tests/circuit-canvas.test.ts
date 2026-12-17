@@ -43,6 +43,64 @@ it('draws pin boards on one canvas, with hole targets and no fold handle', () =>
   expect(plain?.querySelector('.map-fold-indicator')).toBeTruthy();
 });
 
+it('sibling branches keep separate canvases, and a nested pin chain stays on one', () => {
+  document.body.innerHTML = '';
+  const doc = parse([
+    '- Station 1 Landing',
+    '  - Molex <p:a@e> <id:molex>',
+    '- wifi',
+    '  - 12V <p:v@e> <id:sup>',
+    '    - Bus <p:v1@A1> <id:bus>',
+    '- Chain',
+    '  - Breakout <p:5v@e> <id:brk>',
+    '',
+    '--- data ---',
+    'bus/grid: 1x1',
+    '---',
+    '',
+  ].join('\n'), { sessionIds: true });
+  const host = document.createElement('div');
+  Object.defineProperty(host, 'clientWidth', { value: 1200 });
+  Object.defineProperty(host, 'clientHeight', { value: 800 });
+  document.body.append(host);
+  const layout = { version: 1, nodes: {}, _source: 'auto-pack' };
+  const mv = createMapView(host, {
+    getDoc: () => doc,
+    setDoc: () => {},
+    getLayout: () => layout,
+    getFocusId: () => '',
+    setFocusId: () => {},
+  });
+  mv.paint();
+  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
+  expect(canvases).toHaveLength(3);
+  const box = (id: string) => {
+    const pill = host.querySelector<SVGRectElement>(`.map-node[data-id="${id}"] .map-pill`);
+    if (!pill) return null;
+    const x = Number(pill.getAttribute('x'));
+    const y = Number(pill.getAttribute('y'));
+    return { x: x + Number(pill.getAttribute('width')) / 2, y: y + Number(pill.getAttribute('height')) / 2 };
+  };
+  const covers = (canvas: SVGRectElement, id: string) => {
+    const at = box(id);
+    expect(at).toBeTruthy();
+    const x = Number(canvas.getAttribute('x'));
+    const y = Number(canvas.getAttribute('y'));
+    const w = Number(canvas.getAttribute('width'));
+    const h = Number(canvas.getAttribute('height'));
+    return at!.x >= x && at!.x <= x + w && at!.y >= y && at!.y <= y + h;
+  };
+  const owners = ['molex', 'sup', 'brk'];
+  for (const id of owners) {
+    const hit = canvases.filter((c) => covers(c, id));
+    expect(hit).toHaveLength(1);
+  }
+  const power = canvases.find((c) => covers(c, 'sup'))!;
+  expect(covers(power, 'bus')).toBe(true);
+  expect(covers(power, 'molex')).toBe(false);
+  expect(covers(power, 'brk')).toBe(false);
+});
+
 it('a click on a hole mark writes that seat on the wire', () => {
   document.body.innerHTML = '';
   let doc = parse([

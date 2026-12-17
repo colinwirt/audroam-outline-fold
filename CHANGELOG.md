@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.42 — 2026-12-17
+
+Pin boards under one plain parent share a circuit canvas. A sibling branch with its own boards gets another canvas. The notes between those branches stay outside both.
+
 ## 0.7.41 — 2026-12-17
 
 A branch with no boards keeps its full height on a map that also has boards. The column beside one sibling starts under that sibling.

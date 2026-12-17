@@ -6998,23 +6998,47 @@ export function createMapView(
     const edgeSvg =
       (casing ? edges.map((e) => mapEdgeCasingSvg(e.d)).join('') : '') +
       edges.map((e) => mapEdgeSvg(e.d, { timeLeaf: e.timeLeaf, colour: e.colour })).join('');
+    // One canvas per plain ancestor. Pin boards nested under that ancestor share
+    // it. A sibling branch with its own boards gets its own canvas, so the area
+    // does not cover the notes that sit between the two circuits.
     const pinBoards = nodes.filter((n) => n.pinBox);
     let circuitSvg = '';
     if (pinBoards.length) {
-      let x0 = Infinity;
-      let y0 = Infinity;
-      let x1 = -Infinity;
-      let y1 = -Infinity;
+      const parentOf = new Map<OutlineNode, OutlineNode>();
+      const linkParents = (list: OutlineNode[] | undefined, up: OutlineNode | null) => {
+        for (const n of list ?? []) {
+          if (up) parentOf.set(n, up);
+          linkParents(n.children, n);
+        }
+      };
+      linkParents(doc.nodes, null);
+      const pinNode = new Set(pinBoards.map((b) => b.n));
+      const groups = new Map<OutlineNode | null, typeof pinBoards>();
       for (const b of pinBoards) {
-        const left = b.pos.x - b.w / 2;
-        const top = b.pos.y - b.h / 2;
-        x0 = Math.min(x0, left);
-        y0 = Math.min(y0, top);
-        x1 = Math.max(x1, left + b.w);
-        y1 = Math.max(y1, top + b.h);
+        let owner: OutlineNode | null = parentOf.get(b.n) ?? null;
+        while (owner && pinNode.has(owner)) owner = parentOf.get(owner) ?? null;
+        const list = groups.get(owner) ?? [];
+        list.push(b);
+        groups.set(owner, list);
       }
       const pad = 18;
-      circuitSvg = `<rect class="map-circuit-canvas" x="${x0 - pad}" y="${y0 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="22"/>`;
+      const rects: string[] = [];
+      for (const list of groups.values()) {
+        let x0 = Infinity;
+        let y0 = Infinity;
+        let x1 = -Infinity;
+        let y1 = -Infinity;
+        for (const b of list) {
+          const left = b.pos.x - b.w / 2;
+          const top = b.pos.y - b.h / 2;
+          x0 = Math.min(x0, left);
+          y0 = Math.min(y0, top);
+          x1 = Math.max(x1, left + b.w);
+          y1 = Math.max(y1, top + b.h);
+        }
+        rects.push(`<rect class="map-circuit-canvas" x="${x0 - pad}" y="${y0 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="22"/>`);
+      }
+      circuitSvg = rects.join('');
     }
     const pinSeats = new Map<string, Set<'top' | 'pad' | 'bottom'>>();
     for (const rec of readNetRecords(doc)) {
