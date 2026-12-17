@@ -1738,7 +1738,8 @@ export function autoPackPositions(
 
   // A branch with no boards already starts at its slot. Leave it there.
   // Pulling its centred pill up drags the column beside it onto the sibling above.
-  function settlePlain(fromFrame: number, known: Set<string>, slotTop: number): number {
+  // It still moves down when one of its pills would cover a board already placed.
+  function settlePlain(fromFrame: number, known: Set<string>, slotTop: number, minGap: number): number {
     let topEdge = Infinity;
     let bottomEdge = -Infinity;
     for (let f = fromFrame; f < frames.length; f++) {
@@ -1746,12 +1747,27 @@ export function autoPackPositions(
       topEdge = Math.min(topEdge, span.top);
       bottomEdge = Math.max(bottomEdge, span.bottom);
     }
-    const drop = Number.isFinite(topEdge) && topEdge < slotTop - 0.5 ? slotTop - topEdge : 0;
-    if (drop) {
+    const shiftBy = (drop: number) => {
+      if (drop <= 0.5) return;
       for (const k of Object.keys(positions)) if (!known.has(k)) positions[k]!.y += drop;
       for (let f = fromFrame; f < frames.length; f++) frames[f]!.pill.y += drop;
       bottomEdge += drop;
+    };
+    shiftBy(Number.isFinite(topEdge) && topEdge < slotTop - 0.5 ? slotTop - topEdge : 0);
+    let clear = 0;
+    for (let i = fromFrame; i < frames.length; i++) {
+      const f = frames[i]!;
+      const span = pillSpan(f);
+      for (let j = 0; j < fromFrame; j++) {
+        const q = frames[j]!;
+        const xHit = f.pill.x < q.pill.x + q.pill.w - 0.5 && q.pill.x < f.pill.x + f.pill.w - 0.5;
+        if (!xHit) continue;
+        const qSpan = pillSpan(q);
+        const qBottom = Math.max(qSpan.bottom, q.pill.y + q.pill.h + (q.pinBox ? 18 : 0));
+        clear = Math.max(clear, qBottom + minGap - span.top);
+      }
     }
+    shiftBy(clear);
     return Number.isFinite(bottomEdge) ? bottomEdge : slotTop;
   }
 
@@ -1909,7 +1925,7 @@ export function autoPackPositions(
         seatSubtree(from, known, y, gap);
         y = rowBottom(from);
       } else {
-        y = settlePlain(from, known, y);
+        y = settlePlain(from, known, y, gap);
       }
       prev = kid;
     }
@@ -1996,7 +2012,7 @@ export function autoPackPositions(
           seatSubtree(fromFrame, known, y, gap);
           y = rowBottom(fromFrame);
         } else {
-          y = settlePlain(fromFrame, known, y);
+          y = settlePlain(fromFrame, known, y, gap);
         }
         spans.push(pillSpan(frames[frames.length - 1]!));
         prev = kid;
@@ -2081,7 +2097,7 @@ export function autoPackPositions(
         seatSubtree(fromFrame, known, y, minGap);
         y = rowBottom(fromFrame);
       } else {
-        y = settlePlain(fromFrame, known, y);
+        y = settlePlain(fromFrame, known, y, minGap);
       }
       childFrames.push(frames[frames.length - 1]!);
     }
@@ -2204,7 +2220,7 @@ export function autoPackPositions(
         seatSubtree(fromFrame, known, top, rootGap);
         top = rowBottom(fromFrame);
       } else {
-        top = settlePlain(fromFrame, known, top);
+        top = settlePlain(fromFrame, known, top, rootGap);
       }
       if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
     }
@@ -7022,21 +7038,36 @@ export function createMapView(
         groups.set(owner, list);
       }
       const pad = 18;
+      const rectOf = (x: number, y: number, w: number, h: number) =>
+        `<rect class="map-circuit-canvas" x="${x}" y="${y}" width="${w}" height="${h}" rx="22"/>`;
       const rects: string[] = [];
       for (const list of groups.values()) {
-        let x0 = Infinity;
-        let y0 = Infinity;
-        let x1 = -Infinity;
-        let y1 = -Infinity;
-        for (const b of list) {
-          const left = b.pos.x - b.w / 2;
-          const top = b.pos.y - b.h / 2;
-          x0 = Math.min(x0, left);
-          y0 = Math.min(y0, top);
-          x1 = Math.max(x1, left + b.w);
-          y1 = Math.max(y1, top + b.h);
+        const boxes = list.map((b) => {
+          const left = b.pos.x - b.w / 2 - pad;
+          const top = b.pos.y - b.h / 2 - pad;
+          return { left, top, right: left + b.w + pad * 2, bottom: top + b.h + pad * 2 };
+        });
+        for (const box of boxes) rects.push(rectOf(box.left, box.top, box.right - box.left, box.bottom - box.top));
+        // Fill only the gap where two boards face each other. A tall board does
+        // not paint the empty space under the shorter board beside it.
+        for (let i = 0; i < boxes.length; i++) {
+          for (let j = i + 1; j < boxes.length; j++) {
+            const a = boxes[i]!;
+            const b = boxes[j]!;
+            const overlapY = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+            const gapLeft = Math.min(a.right, b.right);
+            const gapRight = Math.max(a.left, b.left);
+            if (overlapY > 1 && gapRight - gapLeft > 1) {
+              rects.push(rectOf(gapLeft, Math.max(a.top, b.top), gapRight - gapLeft, overlapY));
+            }
+            const overlapX = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+            const gapTop = Math.min(a.bottom, b.bottom);
+            const gapBottom = Math.max(a.top, b.top);
+            if (overlapX > 1 && gapBottom - gapTop > 1) {
+              rects.push(rectOf(Math.max(a.left, b.left), gapTop, overlapX, gapBottom - gapTop));
+            }
+          }
         }
-        rects.push(`<rect class="map-circuit-canvas" x="${x0 - pad}" y="${y0 - pad}" width="${x1 - x0 + pad * 2}" height="${y1 - y0 + pad * 2}" rx="22"/>`);
       }
       circuitSvg = rects.join('');
     }

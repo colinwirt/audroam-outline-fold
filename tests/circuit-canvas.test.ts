@@ -31,7 +31,20 @@ it('draws pin boards on one canvas, with hole targets and no fold handle', () =>
     setFocusId: () => {},
   });
   mv.paint();
-  expect(host.querySelectorAll('.map-circuit-canvas')).toHaveLength(1);
+  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
+  expect(canvases.length).toBeGreaterThan(0);
+  const onCanvas = (id: string) => canvases.some((c) => {
+    const node = [...host.querySelectorAll('.map-node')].find((n) => n.querySelector('.map-board-id')?.textContent === id);
+    const pill = node?.querySelector('.map-pill');
+    if (!pill) return false;
+    const x = Number(pill.getAttribute('x')) + Number(pill.getAttribute('width')) / 2;
+    const y = Number(pill.getAttribute('y')) + Number(pill.getAttribute('height')) / 2;
+    const cx = Number(c.getAttribute('x'));
+    const cy = Number(c.getAttribute('y'));
+    return x >= cx && x <= cx + Number(c.getAttribute('width')) && y >= cy && y <= cy + Number(c.getAttribute('height'));
+  });
+  expect(onCanvas('board')).toBe(true);
+  expect(onCanvas('sup')).toBe(true);
   const board = [...host.querySelectorAll<SVGGElement>('.map-node.is-circuit-board')].find((n) => n.querySelector('.map-board-id')?.textContent === 'board');
   expect(board).toBeTruthy();
   expect(board!.querySelector('.map-fold-indicator')).toBeNull();
@@ -73,7 +86,6 @@ it('sibling branches keep separate canvases, and a nested pin chain stays on one
   });
   mv.paint();
   const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
-  expect(canvases).toHaveLength(3);
   const box = (id: string) => {
     const pill = host.querySelector<SVGRectElement>(`.map-node[data-id="${id}"] .map-pill`);
     if (!pill) return null;
@@ -90,15 +102,67 @@ it('sibling branches keep separate canvases, and a nested pin chain stays on one
     const h = Number(canvas.getAttribute('height'));
     return at!.x >= x && at!.x <= x + w && at!.y >= y && at!.y <= y + h;
   };
-  const owners = ['molex', 'sup', 'brk'];
-  for (const id of owners) {
-    const hit = canvases.filter((c) => covers(c, id));
-    expect(hit).toHaveLength(1);
+  for (const id of ['molex', 'sup', 'bus', 'brk']) {
+    expect(canvases.some((c) => covers(c, id))).toBe(true);
   }
-  const power = canvases.find((c) => covers(c, 'sup'))!;
-  expect(covers(power, 'bus')).toBe(true);
-  expect(covers(power, 'molex')).toBe(false);
-  expect(covers(power, 'brk')).toBe(false);
+  for (const c of canvases) {
+    const power = covers(c, 'sup') || covers(c, 'bus');
+    const other = covers(c, 'molex') || covers(c, 'brk');
+    expect(power && other).toBe(false);
+  }
+});
+
+it('a plain branch below a circuit stays outside that canvas', () => {
+  document.body.innerHTML = '';
+  const doc = parse([
+    '- Dragonfly',
+    '  - Modules',
+    '    - wifi',
+    '      - 12V <p:v@e,gnd@e> <id:sup>',
+    '        - Bus <p:a@A1,b@A2,c@A3,d@A4,e@A5,f@A6,g@A7,h@A8> <id:bus>',
+    '  - tools',
+    '    - Digitech bus board leading across to the supply rail <id:dig>',
+    '    - Micronta <id:mic>',
+    '',
+    '--- data ---',
+    'bus/grid: 1x8',
+    '---',
+    '',
+  ].join('\n'), { sessionIds: true });
+  const host = document.createElement('div');
+  Object.defineProperty(host, 'clientWidth', { value: 1400 });
+  Object.defineProperty(host, 'clientHeight', { value: 900 });
+  document.body.append(host);
+  const layout = { version: 1, nodes: {}, _source: 'auto-pack' };
+  createMapView(host, {
+    getDoc: () => doc,
+    setDoc: () => {},
+    getLayout: () => layout,
+    getFocusId: () => '',
+    setFocusId: () => {},
+  }).paint();
+  const pill = (id: string) => {
+    const el = host.querySelector<SVGRectElement>(`.map-node[data-id="${id}"] .map-pill`);
+    expect(el, id).toBeTruthy();
+    const x = Number(el!.getAttribute('x'));
+    const y = Number(el!.getAttribute('y'));
+    const w = Number(el!.getAttribute('width'));
+    const h = Number(el!.getAttribute('height'));
+    return { x, y, w, h, r: x + w, b: y + h };
+  };
+  const hits = (a: { x: number; y: number; r: number; b: number }, c: SVGRectElement) => {
+    const x = Number(c.getAttribute('x'));
+    const y = Number(c.getAttribute('y'));
+    const r = x + Number(c.getAttribute('width'));
+    const b = y + Number(c.getAttribute('height'));
+    return a.x < r - 0.5 && x < a.r - 0.5 && a.y < b - 0.5 && y < a.b - 0.5;
+  };
+  const canvases = [...host.querySelectorAll<SVGRectElement>('.map-circuit-canvas')];
+  expect(canvases.length).toBeGreaterThan(0);
+  for (const id of ['dig', 'mic']) {
+    const box = pill(id);
+    expect(canvases.some((c) => hits(box, c))).toBe(false);
+  }
 });
 
 it('a click on a hole mark writes that seat on the wire', () => {

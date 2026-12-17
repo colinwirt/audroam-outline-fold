@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.43 — 2026-12-17
+
+A circuit canvas follows its boards. The gap between two boards is filled only where they face each other, so the space under a shorter board stays clear.
+
 ## 0.7.42 — 2026-12-17
 
 Pin boards under one plain parent share a circuit canvas. A sibling branch with its own boards gets another canvas. The notes between those branches stay outside both.
