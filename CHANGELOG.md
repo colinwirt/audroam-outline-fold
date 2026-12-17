@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.39 — 2026-12-17
+
+Auto between two pins that face each other is a straight line, or one square step in the gap when the pins sit at different heights. A step shorter than one lane stays square.
+
+Up or down on an east or west pin that already faces its partner drops one lane at that pin and meets in the same gap.
+
 ## 0.7.38 — 2026-12-17
 
 A grid hole has three places a connection can land: `^` the top of the pin header, `−` the PCB or matrix pad, and `v` the bottom of the pin header. A wire records that place on `net.<name>/face`. The pad is its own place, so a power bus can link the pads while a wire still uses either end of the pin. On a touch screen the three places open as buttons. A mouse click on the mark chooses it directly.

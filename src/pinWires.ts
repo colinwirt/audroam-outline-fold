@@ -380,6 +380,15 @@ interface Pt {
 type Rect = { x: number; y: number; w: number; h: number };
 type Facing = 'r' | 'l';
 
+/**
+ * A wire leaves each pin, then meets in the gap between those two columns.
+ * Auto across one gap is a straight run, or one step in that gap when the pins
+ * differ in height. route top or bottom sends the meeting run over or under the
+ * boards in between. A hint moves only the pin it names. Up or down on an east
+ * or west pin that already faces its partner is one lane along that edge.
+ */
+
+
 const STUB = 8;
 const LANE = 16;
 const LEFT_CHANNEL = 75;
@@ -432,18 +441,25 @@ interface EndPlan {
   route?: BypassSide;
   /** Side a grid pin leaves its cell by before it turns up or down. */
   leave?: Facing;
+  /** One lane along the edge, for an east or west pin that already faces its partner. */
+  step?: 'up' | 'down';
 }
 
 /**
- * How one end leaves, with its exit hint applied. Up and down send it over or under its
- * board. A side hint toward the gap leaves straight out when nothing is in the way; any
- * other side hint leaves that way and goes round its board, by the net's route or else
- * the nearer of top and bottom.
+ * How one end leaves, with its exit hint applied. Up and down on a grid pin, or on
+ * a pin that faces away from its partner, go over or under that board. Up or down
+ * on an east or west pin that already faces its partner is one lane along that edge.
+ * A side hint toward the gap leaves straight out when nothing is in the way; any
+ * other side hint leaves that way and goes round its board.
  */
 function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wire: PinWire): EndPlan {
   const hint = wire.exits?.[p.anchor];
   if (!hint) return route ? { route } : {};
-  if (hint === 'up' || hint === 'down') return { route: hint === 'up' ? 'top' : 'bottom' };
+  if (hint === 'up' || hint === 'down') {
+    const facesPartner = (p.side === 'e' && facing === 'r') || (p.side === 'w' && facing === 'l');
+    if (facesPartner) return { step: hint };
+    return { route: hint === 'up' ? 'top' : 'bottom' };
+  }
   const side: Facing = hint === 'right' ? 'r' : 'l';
   if (side === facing && facesChannel(p, facing)) return {};
   const round = wire.route ?? (p.y < p.pill.y + p.pill.h / 2 ? 'top' : 'bottom');
@@ -536,13 +552,17 @@ function riseClear(p: WirePort, facing: Facing, lane: number, top: number, outX:
  * row gap, runs along the column gap at `vx` to the top or bottom lane, and a pin on a
  * box edge goes round the side of its box when the route points away from it.
  */
-function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?: number, leave?: Facing): Pt[] {
+function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?: number, leave?: Facing, step?: 'up' | 'down'): Pt[] {
   const pill = p.pill;
   const outX = facing === 'r' ? pill.x + pill.w + STUB : pill.x - STUB;
   const top = pill.y - STUB - lane * LANE;
   const bottom = pill.y + pill.h + STUB + lane * LANE;
   const kind = exitOf(p, facing, route);
   const start = { x: p.x, y: p.y };
+  if (step) {
+    const y = p.y + (step === 'down' ? 1 : -1) * LANE;
+    return [start, { x: p.x, y }, { x: outX, y }];
+  }
   if (leave && kind && (p.side === 'e' || p.side === 'w')) {
     const y = kind === 'up' ? top : bottom;
     const out = STUB + lane * LANE;
@@ -689,7 +709,12 @@ export function roundedPath(points: readonly Pt[]): string {
     }
     const inLen = Math.abs(cur.x - prev.x) + Math.abs(cur.y - prev.y);
     const outLen = Math.abs(next.x - cur.x) + Math.abs(next.y - cur.y);
-    const r = Math.min(CORNER, inLen / 2, outLen / 2);
+    // A step shorter than one lane stays square.
+    const r = Math.min(inLen, outLen) >= LANE ? Math.min(CORNER, inLen / 2, outLen / 2) : 0;
+    if (r < 0.5) {
+      d += ' L ' + fmt(cur.x) + ' ' + fmt(cur.y);
+      continue;
+    }
     const ux = Math.sign(cur.x - prev.x);
     const uy = Math.sign(cur.y - prev.y);
     const vx = Math.sign(next.x - cur.x);
@@ -1025,8 +1050,8 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     for (const e of right) laneOf.set(e.i + e.side, laneOf.get(e.i + e.side)! + left.length);
   }
   const leads = segments.map((s, i) => ({
-    a: lead(s.a, faceA(s), laneOf.get(i + 'a') ?? 0, plans[i]![0].route, vxOf.get(i + 'a'), plans[i]![0].leave),
-    b: lead(s.b, faceB(s), laneOf.get(i + 'b') ?? 0, plans[i]![1].route, vxOf.get(i + 'b'), plans[i]![1].leave),
+    a: lead(s.a, faceA(s), laneOf.get(i + 'a') ?? 0, plans[i]![0].route, vxOf.get(i + 'a'), plans[i]![0].leave, plans[i]![0].step),
+    b: lead(s.b, faceB(s), laneOf.get(i + 'b') ?? 0, plans[i]![1].route, vxOf.get(i + 'b'), plans[i]![1].leave, plans[i]![1].step),
   }));
   const haloKey = (p: Rect) => [Math.round(p.x), Math.round(p.y), Math.round(p.w), Math.round(p.h)].join(':');
   const halos = new Map<string, WireHalo>();
