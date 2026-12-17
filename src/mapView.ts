@@ -330,6 +330,14 @@ export interface AutoPackOptions {
    * view key; never a 1-based position.
    */
   keyOf?: (n: OutlineNode) => string;
+  /**
+   * A fold of a branch with no boards. Keep the wire room from the last pack
+   * and do not run the router again.
+   */
+  keepWireRoom?: boolean;
+  pinBands?: Record<string, { top: number; bottom: number }>;
+  wireLeft?: number;
+  wireRight?: number;
 }
 
 /** Standalone pack keys: a unique `node.id`, else a view key. Never a place number. */
@@ -343,6 +351,11 @@ function publicPackKeys(nodes: OutlineNode[]): (n: OutlineNode) => string {
 export interface AutoPackResult {
   nodes: Record<string, MapPoint>;
   viewBox: MapViewBox;
+  /** Column gap this pack actually used, including wire room and the overlap bump. */
+  columnGap: number;
+  wireLeft: number;
+  wireRight: number;
+  pinBands: Record<string, { top: number; bottom: number }>;
 }
 
 export interface PillSizeOptions {
@@ -1634,8 +1647,11 @@ export function autoPackPositions(
   const paintedSize = new Map<string, { w: number; h: number }>();
   const bandOf = new Map<string, { top: number; bottom: number }>();
   let useGap = gapX;
-  let wireLeft = 0;
-  let wireRight = 0;
+  let wireLeft = opts.wireLeft ?? 0;
+  let wireRight = opts.wireRight ?? 0;
+  if (opts.pinBands) {
+    for (const [k, b] of Object.entries(opts.pinBands)) bandOf.set(k, { top: b.top, bottom: b.bottom });
+  }
   interface PackedPin {
     key: string;
     id?: string | null;
@@ -1720,6 +1736,25 @@ export function autoPackPositions(
     return bottom;
   }
 
+  // A branch with no boards already starts at its slot. Leave it there.
+  // Pulling its centred pill up drags the column beside it onto the sibling above.
+  function settlePlain(fromFrame: number, known: Set<string>, slotTop: number): number {
+    let topEdge = Infinity;
+    let bottomEdge = -Infinity;
+    for (let f = fromFrame; f < frames.length; f++) {
+      const span = pillSpan(frames[f]!);
+      topEdge = Math.min(topEdge, span.top);
+      bottomEdge = Math.max(bottomEdge, span.bottom);
+    }
+    const drop = Number.isFinite(topEdge) && topEdge < slotTop - 0.5 ? slotTop - topEdge : 0;
+    if (drop) {
+      for (const k of Object.keys(positions)) if (!known.has(k)) positions[k]!.y += drop;
+      for (let f = fromFrame; f < frames.length; f++) frames[f]!.pill.y += drop;
+      bottomEdge += drop;
+    }
+    return Number.isFinite(bottomEdge) ? bottomEdge : slotTop;
+  }
+
   const wireList = pinWires(doc);
   const anchorOf = pinAnchors(doc);
   const boxCache = new Map<OutlineNode, PinBoxLayout | null>();
@@ -1755,6 +1790,11 @@ export function autoPackPositions(
     };
     walk(owner);
     return out;
+  }
+  function subtreeHasPin(n: OutlineNode): boolean {
+    if (isPin(n)) return true;
+    for (const c of visibleKids(n)) if (subtreeHasPin(c)) return true;
+    return false;
   }
   function paintOf(n: OutlineNode): { key: string; w: number; h: number; pinBox: PinBoxLayout | null } {
     const key = keyOf(n);
@@ -1865,8 +1905,12 @@ export function autoPackPositions(
       const known = new Set(Object.keys(positions));
       const from = frames.length;
       layoutSubtree(kid, left, y, at, colAt);
-      seatSubtree(from, known, y, gap);
-      y = rowBottom(from);
+      if (subtreeHasPin(kid)) {
+        seatSubtree(from, known, y, gap);
+        y = rowBottom(from);
+      } else {
+        y = settlePlain(from, known, y);
+      }
       prev = kid;
     }
   }
@@ -1948,9 +1992,13 @@ export function autoPackPositions(
         const known = new Set(Object.keys(positions));
         const fromFrame = frames.length;
         layoutSubtree(kid, childGroupLeft, y, childDepth, col + 1);
-        seatSubtree(fromFrame, known, y, gap);
+        if (subtreeHasPin(kid)) {
+          seatSubtree(fromFrame, known, y, gap);
+          y = rowBottom(fromFrame);
+        } else {
+          y = settlePlain(fromFrame, known, y);
+        }
         spans.push(pillSpan(frames[frames.length - 1]!));
-        y = rowBottom(fromFrame);
         prev = kid;
       }
       let stackTop = Infinity;
@@ -1972,6 +2020,47 @@ export function autoPackPositions(
       place(py);
       return pillSpan(frames[frames.length - 1]!).bottom - top;
     }
+    // No pin anywhere under here. Stack the whole branch, the same way a map
+    // with no boards does. A centred pill must not pull the column beside it
+    // up onto the sibling above, and the next sibling starts below that column.
+    if (!subtreeHasPin(n)) {
+      let y = innerTop;
+      const seen = new Set(Object.keys(positions));
+      const seenFrames = frames.length;
+      for (let i = 0; i < kids.length; i++) {
+        if (i > 0) {
+          const base = timeLeafKind(kids[i - 1]) && timeLeafKind(kids[i]) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
+          y += stackGap(kids[i - 1]!, kids[i]!, childDepth, base);
+        }
+        const known = new Set(Object.keys(positions));
+        const fromFrame = frames.length;
+        layoutSubtree(kids[i]!, childGroupLeft, y, childDepth, col + 1);
+        let topEdge = Infinity;
+        let bottomEdge = -Infinity;
+        for (let f = fromFrame; f < frames.length; f++) {
+          const span = pillSpan(frames[f]!);
+          topEdge = Math.min(topEdge, span.top);
+          bottomEdge = Math.max(bottomEdge, span.bottom);
+        }
+        const drop = Number.isFinite(topEdge) && topEdge < y - 0.5 ? y - topEdge : 0;
+        if (drop) {
+          for (const k of Object.keys(positions)) if (!known.has(k)) positions[k]!.y += drop;
+          for (let f = fromFrame; f < frames.length; f++) frames[f]!.pill.y += drop;
+          bottomEdge += drop;
+        }
+        if (Number.isFinite(bottomEdge)) y = bottomEdge;
+      }
+      const stackH = y - innerTop;
+      const shift = painted.h > stackH ? (painted.h - stackH) / 2 : 0;
+      if (shift !== 0) {
+        for (const k of Object.keys(positions)) if (!seen.has(k)) positions[k]!.y += shift;
+        for (let i = seenFrames; i < frames.length; i++) frames[i]!.pill.y += shift;
+      }
+      const py = innerTop + shift + stackH / 2;
+      positions[key] = { x, y: py, w: n.layout?.w };
+      place(py);
+      return pillSpan(frames[frames.length - 1]!).bottom - top;
+    }
     let y = innerTop;
     const seen = new Set(Object.keys(positions));
     const seenFrames = frames.length;
@@ -1988,10 +2077,13 @@ export function autoPackPositions(
       const known = new Set(Object.keys(positions));
       const fromFrame = frames.length;
       layoutSubtree(kids[i]!, childGroupLeft, y, childDepth, col + 1);
-      seatSubtree(fromFrame, known, y, minGap);
-      const childFrame = frames[frames.length - 1]!;
-      childFrames.push(childFrame);
-      y = rowBottom(fromFrame);
+      if (subtreeHasPin(kids[i]!)) {
+        seatSubtree(fromFrame, known, y, minGap);
+        y = rowBottom(fromFrame);
+      } else {
+        y = settlePlain(fromFrame, known, y);
+      }
+      childFrames.push(frames[frames.length - 1]!);
     }
     let stackTop = Infinity;
     let stackBot = -Infinity;
@@ -2108,14 +2200,18 @@ export function autoPackPositions(
       const fromFrame = frames.length;
       layoutSubtree(drawn[i]!, left, top, 0, 0);
       const rootGap = i > 0 ? stackGap(drawn[i - 1]!, drawn[i]!, 0, gapY * 2) : gapY;
-      seatSubtree(fromFrame, known, top, rootGap);
-      top = rowBottom(fromFrame);
+      if (subtreeHasPin(drawn[i]!)) {
+        seatSubtree(fromFrame, known, top, rootGap);
+        top = rowBottom(fromFrame);
+      } else {
+        top = settlePlain(fromFrame, known, top);
+      }
       if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
     }
   };
   const columnLeft = () => Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin, wireLeft ? wireLeft + margin : 0);
   packAt(columnLeft());
-  if (frames.some((f) => f.pinBox && f.id)) {
+  if (!opts.keepWireRoom && frames.some((f) => f.pinBox && f.id)) {
     const ports = new Map<string, WirePort>();
     const pills: { x: number; y: number; w: number; h: number }[] = [];
     for (const f of frames) {
@@ -2182,8 +2278,14 @@ export function autoPackPositions(
   }
 
   const hullAir = edge > 0 ? Math.max(0, edge + CLOUD_OUTER - margin) : 0;
+  const pinBands: Record<string, { top: number; bottom: number }> = {};
+  for (const [k, b] of bandOf) if (b.top || b.bottom) pinBands[k] = { top: b.top, bottom: b.bottom };
   return {
     nodes: positions,
+    columnGap: useGap,
+    wireLeft,
+    wireRight,
+    pinBands,
     viewBox: {
       w: Math.max(400, Math.ceil(maxX + margin + hullAir)),
       h: Math.max(300, Math.ceil(maxY + margin + hullAir)),
@@ -2666,6 +2768,15 @@ export function createMapView(
   let keyboardBound = false;
   /** Fold signature of the last paint. Unchanged folds do not FLIP. */
   let paintedFoldSig = '';
+  /** Keys of a fold click that paint may patch instead of redrawing. */
+  let plainFoldKeys: string[] | null = null;
+  /** Centres baked into the current node markup. A patch translates from these. */
+  const drawnAt = new Map<string, { x: number; y: number; w: number; h: number }>();
+  /** Pin centres baked into the current wire paths. */
+  const pinAt = new Map<string, { x: number; y: number; w: number; h: number }>();
+  /** Wire room from the last full pack. A plain fold reuses it. */
+  let settledRoom: { gap: number; left: number; right: number; bands: Record<string, { top: number; bottom: number }> } | null = null;
+  let packKeep = false;
   /**
    * The next primary click on a fold handle is the click that follows a
    * context menu or a hold that opened the level menu. It must not fold.
@@ -6116,7 +6227,13 @@ export function createMapView(
         wrapCh: autoCh(),
         fontSize: resolveFontPx(undefined, layout.fontSize, doc.frontmatter?.fontSize),
         keyOf: vkey,
+        ...(packKeep && settledRoom
+          ? { gapX: settledRoom.gap, keepWireRoom: true, pinBands: settledRoom.bands, wireLeft: settledRoom.left, wireRight: settledRoom.right }
+          : {}),
       });
+      if (!packKeep) {
+        settledRoom = { gap: packed.columnGap, left: packed.wireLeft, right: packed.wireRight, bands: packed.pinBands };
+      }
       const merged: Record<string, MapPoint> = {};
       for (const [id, pos] of Object.entries(packed.nodes)) {
         const prev = prior[id];
@@ -6276,7 +6393,10 @@ export function createMapView(
 
   function writeCollapsed(keys: readonly string[], collapsed: boolean): boolean {
     if (!keys.length) return false;
-    return writeFold(setCollapsed(getDoc(), keys, collapsed));
+    plainFoldKeys = [...keys];
+    const ok = writeFold(setCollapsed(getDoc(), keys, collapsed));
+    if (!ok) plainFoldKeys = null;
+    return ok;
   }
 
   function unfoldKeys(keys: readonly string[]): boolean {
@@ -6668,6 +6788,43 @@ export function createMapView(
   // 0.5.26: stored `:code:` labels show as emoji once the table loads (display only).
   void loadEmojiData().then(() => { try { paint(); } catch { /* destroyed */ } });
   function paint(): void {
+    paintBody(false);
+  }
+  /** A toggled branch with no boards, and no pin board above it, can patch. */
+  function plainFoldBranch(keys: readonly string[]): boolean {
+    const doc = getDoc();
+    const hasPin = (n: OutlineNode): boolean => {
+      if (n.tags && nodePinBox(n, doc)) return true;
+      for (const c of n.children || []) if (hasPin(c)) return true;
+      return false;
+    };
+    for (const key of keys) {
+      const n = findNode(doc.nodes, key);
+      if (!n) return false;
+      if (hasPin(n)) return false;
+      let parent = parentOf(doc.nodes, n.sessionKey);
+      while (parent) {
+        if (parent.tags && nodePinBox(parent, doc)) return false;
+        parent = parentOf(doc.nodes, parent.sessionKey) ?? null;
+      }
+    }
+    return true;
+  }
+  function insertSvgHtml(parent: Element, html: string, before: Element | null): void {
+    if (!html) return;
+    const parsed = new DOMParser().parseFromString(
+      `<svg xmlns="http://www.w3.org/2000/svg">${html}</svg>`,
+      'image/svg+xml',
+    );
+    const root = parsed.querySelector('svg');
+    if (!root) return;
+    while (root.firstChild) {
+      const child = root.firstChild;
+      if (before) parent.insertBefore(child, before);
+      else parent.appendChild(child);
+    }
+  }
+  function paintBody(forceFull: boolean): void {
     codeMemo = null;
     invalidateContentUnion();
     // Boolean snapshot BEFORE the DOM rebuild (an element ref would be detached
@@ -6680,8 +6837,26 @@ export function createMapView(
     const hadViewport = !!host.querySelector('#mapViewport');
     const foldSig = foldVisibleSig(getDoc());
     const foldMoved = foldSig !== paintedFoldSig;
+    const foldKeys = plainFoldKeys;
+    plainFoldKeys = null;
+    const keep =
+      !forceFull &&
+      !!foldKeys?.length &&
+      !!settledRoom &&
+      hadViewport &&
+      isAutoPack(getLayout()) &&
+      !levelMenu &&
+      !pendingLevelAnchor &&
+      !(opts.getRegions?.().length) &&
+      plainFoldBranch(foldKeys);
 
+    packKeep = keep;
     ensurePositions();
+    packKeep = false;
+    if (keep && placed.length) {
+      paintBody(true);
+      return;
+    }
     const doc = getDoc();
     const layout = getLayout();
     const vb = layout.viewBox!;
@@ -6852,7 +7027,7 @@ export function createMapView(
         pinSeats.set(base, have);
       }
     }
-    const nodeSvg = nodes
+    const renderNodes = (list: typeof nodes): string => list
       .map(
         ({
           n,
@@ -7012,6 +7187,127 @@ export function createMapView(
       )
       .join('');
 
+    const rememberDrawn = () => {
+      drawnAt.clear();
+      pinAt.clear();
+      for (const n of nodes) {
+        drawnAt.set(n.key, { x: n.pos.x, y: n.pos.y, w: n.w, h: n.h });
+        if (n.pinBox) pinAt.set(n.key, { x: n.pos.x, y: n.pos.y, w: n.w, h: n.h });
+      }
+    };
+    // Move the nodes this fold changed. Boards and their wires stay the elements
+    // already on screen when every board moved by the same amount, or not at all.
+    const applyPlainFoldPatch = (keys: readonly string[]): boolean => {
+      const viewport = host.querySelector('#mapViewport');
+      if (!viewport || !drawnAt.size || !foldKeys) return false;
+      const byKey = new Map(nodes.map((n) => [n.key, n]));
+      for (const n of nodes) {
+        const prev = drawnAt.get(n.key);
+        if (!prev) continue;
+        if (Math.abs(prev.w - n.w) > 0.5 || Math.abs(prev.h - n.h) > 0.5) return false;
+      }
+      const pins = nodes.filter((n) => n.pinBox);
+      if (pins.length !== pinAt.size) return false;
+      let dx = 0;
+      let dy = 0;
+      let seenPin = false;
+      for (const n of pins) {
+        const prev = pinAt.get(n.key);
+        if (!prev) return false;
+        if (Math.abs(prev.w - n.w) > 0.5 || Math.abs(prev.h - n.h) > 0.5) return false;
+        const ndx = n.pos.x - prev.x;
+        const ndy = n.pos.y - prev.y;
+        if (!seenPin) {
+          dx = ndx;
+          dy = ndy;
+          seenPin = true;
+        } else if (Math.abs(ndx - dx) > 0.5 || Math.abs(ndy - dy) > 0.5) return false;
+      }
+      const rebuild = new Set<string>(keys);
+      for (const n of nodes) if (!drawnAt.has(n.key)) rebuild.add(n.key);
+      for (const n of nodes) {
+        if (rebuild.has(n.key)) continue;
+        if (!drawnAt.has(n.key) || !nodeEl(n.key)) return false;
+      }
+      for (const el of [...viewport.querySelectorAll('.map-node')]) {
+        const id = el.getAttribute('data-sid') || '';
+        if (!byKey.has(id)) {
+          el.remove();
+          drawnAt.delete(id);
+        }
+      }
+      const focusNow = getFocusId();
+      for (const n of nodes) {
+        if (rebuild.has(n.key)) continue;
+        const el = nodeEl(n.key) as SVGGElement | null;
+        const prev = drawnAt.get(n.key);
+        if (!el || !prev) return false;
+        const mx = n.pos.x - prev.x;
+        const my = n.pos.y - prev.y;
+        if (Math.abs(mx) < 0.5 && Math.abs(my) < 0.5) el.removeAttribute('transform');
+        else el.setAttribute('transform', `translate(${mx} ${my})`);
+        const focused = n.key === focusNow;
+        el.classList.toggle('is-focused', focused);
+        el.setAttribute('aria-selected', focused ? 'true' : 'false');
+        el.setAttribute('aria-current', focused ? 'true' : 'false');
+        const hot = focused || n.key === widthHotKey;
+        el.querySelector('.map-width-grip')?.setAttribute('opacity', hot ? '1' : '0');
+        el.querySelector('.map-width-hit')?.setAttribute('pointer-events', hot ? 'all' : 'none');
+      }
+      for (const key of rebuild) nodeEl(key)?.remove();
+      const fresh = nodes.filter((n) => rebuild.has(n.key));
+      insertSvgHtml(viewport, renderNodes(fresh), viewport.querySelector('.map-pin-buses, .map-pin-wires'));
+      for (const n of fresh) {
+        drawnAt.set(n.key, { x: n.pos.x, y: n.pos.y, w: n.w, h: n.h });
+        const g = nodeEl(n.key) as SVGGElement | null;
+        if (!g) return false;
+        g.addEventListener('click', (e) => {
+          e.stopPropagation();
+          activateNodeHit(g, e.target as Element | null, e);
+        });
+      }
+      viewport.querySelectorAll('.map-edge, .map-edge-casing').forEach((el) => el.remove());
+      insertSvgHtml(viewport, edgeSvg, viewport.querySelector('.map-pin-wire-hits, .map-node'));
+      viewport.querySelectorAll('.map-cloud').forEach((el) => el.remove());
+      const cloudItems: { svg: string; depth: number }[] = [];
+      const walkC = (list: OutlineNode[] | undefined, depth: number) => {
+        for (const n of list ?? []) {
+          let d = depth;
+          if (n.cloud) {
+            const ids = new Set<string>();
+            const walkI = (m: OutlineNode) => { ids.add(vkey(m)); m.children?.forEach(walkI); };
+            walkI(n);
+            const pts = cloudHull(
+              nodes.filter((p) => ids.has(p.key)).map((p) => ({ x: p.pos.x - p.w / 2, y: p.pos.y - p.h / 2, w: p.w, h: p.h })),
+              cloudPad(depth),
+            );
+            if (pts) cloudItems.push({ svg: cloudSvg({ rootId: toRef(vkey(n)), color: resolveColour(n.cloud) ?? branchColour.get(n)?.c ?? n.cloud, depth }, pts), depth });
+            d = depth + 1;
+          }
+          walkC(n.children, d);
+        }
+      };
+      walkC(doc.nodes, 0);
+      const bg = viewport.querySelector('rect');
+      insertSvgHtml(viewport, cloudItems.sort((a, b) => a.depth - b.depth).map((c) => c.svg).join(''), bg?.nextElementSibling ?? null);
+      const shiftOn = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
+      for (const sel of ['.map-circuit-canvas', '.map-pin-buses', '.map-pin-wires', '.map-pin-wire-hits']) {
+        viewport.querySelectorAll(sel).forEach((el) => {
+          if (shiftOn) el.setAttribute('transform', `translate(${dx} ${dy})`);
+          else el.removeAttribute('transform');
+        });
+      }
+      netUi?.afterPaint();
+      return true;
+    };
+    let patched = false;
+    if (keep && foldKeys) patched = applyPlainFoldPatch(foldKeys);
+    if (!patched && keep) {
+      paintBody(true);
+      return;
+    }
+
+    if (!patched) {
     // Overlays that live inside the host (resize popover, controls a host put
     // in the map) survive the SVG rewrite (0.2.30).
     const overlays = Array.from(host.children).filter((el) =>
@@ -7069,6 +7365,7 @@ export function createMapView(
         return hull ? regionSvg(rg, hull) : '';
       })
       .join('') + regionCloudSvg();
+    const nodeSvg = renderNodes(nodes);
     host.innerHTML = `<svg class="map-svg" viewBox="0 0 ${Math.max(1, host.clientWidth || 1180)} ${Math.max(1, host.clientHeight || 520)}"
       preserveAspectRatio="xMidYMid meet" role="none" focusable="false">
       <rect width="100%" height="100%" fill="var(--map-bg)"/>
@@ -7152,6 +7449,8 @@ export function createMapView(
       } catch {
         /* focus not available */
       }
+    }
+    rememberDrawn();
     }
 
     // L10: a level pick keeps the pressed handle at its screen point, zoom
@@ -7243,12 +7542,12 @@ export function createMapView(
 
     // A tick, a resize re-measure, or a no-op fold click must not slide pills.
     // FLIP runs only when a fold or a level actually changed.
-    if (hadViewport && isAutoPack(layout) && !skipFlip && foldMoved) {
+    if (!patched && hadViewport && isAutoPack(layout) && !skipFlip && foldMoved) {
       runFlipAnimation(prev, flipShift);
     }
     paintedFoldSig = foldSig;
 
-    host.querySelectorAll<SVGGElement>('.map-node').forEach((g) => {
+    if (!patched) host.querySelectorAll<SVGGElement>('.map-node').forEach((g) => {
       g.addEventListener('click', (e) => {
         e.stopPropagation();
         activateNodeHit(g, e.target as Element | null, e);

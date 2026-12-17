@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.41 — 2026-12-17
+
+A branch with no boards keeps its full height on a map that also has boards. The column beside one sibling starts under that sibling.
+
+Folding or unfolding a branch with no boards updates the pills that appear, disappear, or move. Boards and their wires stay where they are when every board shifts by the same amount. Folding a board, or a branch that contains a board, still redraws the map.
+
 ## 0.7.40 — 2026-12-17
 
 Auto across one open gap is one line when the pins are within a lane of each other, or one square step in that gap when they are not. The step stays between the two boards.
