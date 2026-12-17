@@ -110,7 +110,7 @@ function captionHits(host: HTMLElement, net: string) {
     const ry = Number(pill.getAttribute('y'));
     const rw = Number(pill.getAttribute('width'));
     const top = box.b[1]!;
-    const band = { x: rx + 6, y: ry + 2, w: rw - 12, h: top - ry - 6 };
+    const band = { x: rx + 6, y: ry + 2, w: rw - 12, h: top - ry - 18 };
     if (band.h <= 4) continue;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1]!;

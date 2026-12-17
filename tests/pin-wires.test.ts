@@ -250,6 +250,24 @@ describe('wire routing', () => {
   const wire = (net: string, colour: string, ...pins: string[]): PinWire => ({ net, colour, pins });
   const obstacles = [A, B, C];
 
+  it('draws a small height difference as one line and a large one as one step in the gap', () => {
+    const near = new Map(ports);
+    near.set('b.close', port('b.close', { x: 300, y: 128 }, 'w', B));
+    const small = pathsOf(pinWiresSvg([wire('feed', 'red', 'a.out', 'b.close')], near, obstacles))[0]!;
+    const sn = nums(small.d);
+    expect(sn).toEqual([100, 120, 300, 128]);
+    const big = pathsOf(pinWiresSvg([wire('feed', 'red', 'a.out', 'b.in')], ports, obstacles))[0]!;
+    const bn = nums(big.d);
+    const xs = bn.filter((_, i) => i % 2 === 0);
+    const ys = bn.filter((_, i) => i % 2 === 1);
+    expect(Math.min(...ys)).toBe(120);
+    expect(Math.max(...ys)).toBe(140);
+    const step = xs.filter((x) => x > A.x + A.w && x < B.x);
+    expect(step.length).toBeGreaterThan(0);
+    expect(Math.min(...xs)).toBe(100);
+    expect(Math.max(...xs)).toBe(300);
+  });
+
   it('joins adjacent columns port to port between the two boards', () => {
     const svg = pinWiresSvg([wire('feed', 'red', 'a.out', 'b.in')], ports, obstacles);
     const [p] = pathsOf(svg);
@@ -397,7 +415,7 @@ describe('a pin under a caption leaves beside the pill', () => {
     expect(pts[0]!.x).toBeGreaterThanOrEqual(cell.x);
     expect(pts[0]!.x).toBeLessThanOrEqual(cell.x + cell.w);
     expect(pts[0]!.y).toBe(cell.y);
-    for (const p of pts) if (p.y < grid.y) expect(outside(p)).toBe(true);
+    for (const p of pts) if (p.y < grid.y - 16) expect(outside(p)).toBe(true);
   });
 
   it('an underside name draws on the same pin, dashed, and keeps its outlet', () => {

@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.40 — 2026-12-17
+
+Auto across one open gap is one line when the pins are within a lane of each other, or one square step in that gap when they are not. The step stays between the two boards.
+
+A contact that faces away from its partner turns around that pin's own cell. It stays on that board.
+
+A top-row grid pin runs in the channel under the caption and drops straight down onto the pad. An outer grid pin stands a lane off the board.
+
+A wire whose pins face each other stays on their row when the space between the boards is clear. Another column that sits off that row does not lift the wire onto the pins above it.
+
 ## 0.7.39 — 2026-12-17
 
 Auto between two pins that face each other is a straight line, or one square step in the gap when the pins sit at different heights. A step shorter than one lane stays square.

@@ -118,7 +118,7 @@ describe('a pin on the right does not cross the left labels', () => {
     cell: { x: 60, y: 67, w: 30, h: 16 }, grid: left, pill: left,
   };
 
-  it('climbs on the right pin and crosses above the module', () => {
+  it('turns around the right pin and stays on that board', () => {
     const svg = pinWiresSvg(
       [{ net: 'gnd4', colour: 'black', pins: ['left.gnd', 'sup.gnd_out'] }],
       new Map([['sup.gnd_in', gndIn], ['sup.gnd_out', gndOut], ['left.gnd', src]]),
@@ -135,8 +135,10 @@ describe('a pin on the right does not cross the left labels', () => {
       return x1 >= c.x && x0 <= c.x + c.w && y1 >= c.y && y0 <= c.y + c.h;
     };
     for (let i = 1; i < p.length; i++) expect(crosses(p[i - 1]!, p[i]!)).toBe(false);
-    const onRight = p.filter((q) => q.x >= board.x + board.w - 1);
-    expect(onRight.some((q) => q.y < board.y)).toBe(true);
+    expect(p.some((q) => q.y < board.y)).toBe(false);
     expect(p.some((q) => q.x > board.x + board.w + 1)).toBe(false);
+    expect(p.some((q) => Math.abs(q.x - gndOut.x) < 1 && Math.abs(q.y - gndOut.y) < 1)).toBe(true);
+    const cell = gndOut.cell;
+    expect(p.some((q) => q.y >= cell.y + cell.h && q.y <= cell.y + cell.h + 8 && q.x >= cell.x - 1 && q.x <= cell.x + cell.w + 1)).toBe(true);
   });
 });

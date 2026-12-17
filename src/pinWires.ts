@@ -382,10 +382,13 @@ type Facing = 'r' | 'l';
 
 /**
  * A wire leaves each pin, then meets in the gap between those two columns.
- * Auto across one gap is a straight run, or one step in that gap when the pins
- * differ in height. route top or bottom sends the meeting run over or under the
- * boards in between. A hint moves only the pin it names. Up or down on an east
- * or west pin that already faces its partner is one lane along that edge.
+ * Auto across one open gap is one line when the pins are within a lane, or one
+ * square step in that gap when they are not. A grid pin on the next board takes
+ * that same step, then runs along its row into the pin. A contact that faces
+ * away turns around its own cell. route top or bottom sends the meeting run
+ * over or under the boards in between. A hint moves only the pin it names. Up
+ * or down on an east or west pin that already faces its partner is one lane
+ * along that edge.
  */
 
 
@@ -406,14 +409,13 @@ function onOuterColumn(p: WirePort, facing: Facing): boolean {
 /**
  * Whether a pin leaves over the top or under the bottom of its pill, or straight out of
  * its side. A net with `route` set sends every pin of the net the way it names.
- * On Auto, a grid pin leaves toward the other pin, including one in the top or bottom row.
+ * On Auto, an east or west pin stays at pin height. A grid pin leaves toward the other
+ * pin, including one in the top or bottom row.
  */
-function exitOf(p: WirePort, facing: Facing, route?: BypassSide): Exit {
+function exitOf(p: WirePort, _facing: Facing, route?: BypassSide): Exit {
   if (route) return route === 'top' ? 'up' : 'down';
   if (p.side === 'n') return 'up';
   if (p.side === 's') return 'down';
-  if (p.side === 'e') return facing === 'r' ? null : 'up';
-  if (p.side === 'w') return facing === 'l' ? null : 'up';
   return null;
 }
 
@@ -503,6 +505,7 @@ function sentLeft(wire: PinWire, a: WirePort, b: WirePort): boolean {
  */
 function bandOf(port: WirePort, facing: Facing, route: BypassSide | undefined): Exit {
   const kind = exitOf(port, facing, route);
+  if (!route && port.side === 'grid' && isTopRow(port)) return 'up';
   if (!kind || !route || port.side === 'grid' || port.side === 'e' || port.side === 'w') return kind;
   const own = (kind === 'up' && port.side === 'n') || (kind === 'down' && port.side === 's');
   return own ? kind : kind === 'down' ? 'up' : 'down';
@@ -517,9 +520,24 @@ function crossesRows(p: WirePort, kind: Exit): boolean {
 }
 
 /**
+ * An east or west pin whose contact faces away from its partner goes around that pin's
+ * own cell, then leaves toward the gap at the hook's height.
+ */
+function aroundOwnPin(p: WirePort, facing: Facing, outX: number, start: Pt): Pt[] {
+  const cell = p.cell;
+  const below = cell.y + cell.h + STUB;
+  const above = cell.y - STUB;
+  const y = Math.abs(below - start.y) <= Math.abs(above - start.y) ? below : above;
+  if (Math.abs(y - start.y) < 0.5) return [start, { x: outX, y: start.y }];
+  const outerX = p.side === 'e' ? cell.x + cell.w : cell.x;
+  const innerX = p.side === 'e' ? cell.x : cell.x + cell.w;
+  return [start, { x: outerX, y: start.y }, { x: outerX, y }, { x: innerX, y }, { x: outX, y }];
+}
+
+/**
  * An east or west pin leaves on the side the wire is going. When that side is its own
- * port, it steps straight out. When the port is on the other side, it climbs the pill's
- * own edge and crosses outside the labels.
+ * port, it steps straight out. When the route sends it the other way, it goes round
+ * the pill's own edge.
  */
 function edgeLead(p: WirePort, facing: Facing, kind: Exit, out: number, top: number, bottom: number, outX: number, start: Pt): Pt[] {
   const portSide: Facing = p.side === 'e' ? 'r' : 'l';
@@ -614,12 +632,21 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
       else pts.push({ x: vx, y }, { x: outX, y });
       return pts;
     }
-    if (kind === null && onOuterColumn(p, facing)) {
-      const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
-      return [{ x: edgeX, y: cy }, { x: outX, y: cy }];
-    }
     if (kind === 'up') return riseClear(p, facing, lane, top, outX, cx, p.cell.y);
     if (kind === 'down') return [{ x: cx, y: p.cell.y + p.cell.h }, { x: cx, y: bottom }, { x: outX, y: bottom }];
+    // A top-row pad meets the wire in the channel under the caption: one right angle,
+    // horizontal in that channel, then straight down onto the pad.
+    if (isTopRow(p)) {
+      const spread = LANE + lane * LANE;
+      const sideX = facing === 'r' ? pill.x + pill.w + spread : pill.x - spread;
+      const runY = Math.max(pill.y + 16, p.grid.y - 8 - lane * 6);
+      return [{ x: cx, y: p.cell.y }, { x: cx, y: runY }, { x: sideX, y: runY }];
+    }
+    if (onOuterColumn(p, facing)) {
+      const edgeX = facing === 'r' ? p.cell.x + p.cell.w : p.cell.x;
+      const sideX = facing === 'r' ? pill.x + pill.w + LANE + lane * LANE : pill.x - LANE - lane * LANE;
+      return [{ x: edgeX, y: cy }, { x: sideX, y: cy }];
+    }
     const gy = p.cell.y - ROW_GAP;
     return [{ x: cx, y: p.cell.y }, { x: cx, y: gy }, { x: outX, y: gy }];
   }
@@ -628,6 +655,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     return edgeLead(p, facing, kind, STUB + lane * LANE, top, bottom, outX, start);
   }
   if (kind === 'down') return [start, { x: p.x, y: bottom }, { x: outX, y: bottom }];
+  if ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r')) return aroundOwnPin(p, facing, outX, start);
   return [start, { x: outX, y: p.y }];
 }
 
@@ -1107,11 +1135,11 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     return rank;
   };
   const routed: Routed[] = segments.map((s, i) => {
-    const la = leads[i]!.a;
-    const lb = leads[i]!.b;
-    const ya = la.at(-1)!.y;
-    const yb = lb.at(-1)!.y;
-    const points: Pt[] = [...la];
+    let la = leads[i]!.a;
+    let lb = leads[i]!.b;
+    let ya = la.at(-1)!.y;
+    let yb = lb.at(-1)!.y;
+    let points: Pt[] = [...la];
     const ga = gapFor(s.colA, faceA(s));
     const gb = gapFor(s.colB, faceB(s));
     let x1 = channelX(ga, i);
@@ -1148,7 +1176,52 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       const y = nearestPass(side, from.y, to.y, blocked, 0);
       points.push({ x: from.x, y }, { x: to.x, y }, to);
     };
-    if (Math.abs(x1 - x2) < 0.5) {
+    const gapOpen = s.b.pill.x >= s.a.pill.x + s.a.pill.w + 4;
+    // North and south still leave over or under. East and west pins that face
+    // each other, and a grid pin, stay in the open gap when that row is clear.
+    // A board that only sits in another row does not pull the wire off its row.
+    const sideExit = (p: WirePort, facing: Facing) => exitOf(p, facing) === null;
+    const facesPartner = (p: WirePort, facing: Facing) =>
+      (p.side === 'e' && facing === 'r') || (p.side === 'w' && facing === 'l') || p.side === 'grid';
+    const y0 = Math.min(ya, yb);
+    const y1 = Math.max(ya, yb);
+    const gapClear = !pills.some((p) => {
+      if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
+      const xIn = p.x + p.w > s.a.pill.x + s.a.pill.w + 1 && p.x < s.b.pill.x - 1;
+      return xIn && p.y < y1 + 1 && p.y + p.h > y0 - 1;
+    });
+    const plainSpan = gapOpen && gapClear && !s.wire.route && !plans[i]![0].route && !plans[i]![1].route
+      && sideExit(s.a, faceA(s)) && sideExit(s.b, faceB(s))
+      && facesPartner(s.a, faceA(s)) && facesPartner(s.b, faceB(s));
+    const foreign = (a: Pt, b: Pt) => pills.some((p) => {
+      if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
+      const x0 = Math.min(a.x, b.x);
+      const xh = Math.max(a.x, b.x);
+      const y0 = Math.min(a.y, b.y);
+      const yh = Math.max(a.y, b.y);
+      return xh > p.x + 1 && x0 < p.x + p.w - 1 && yh > p.y + 1 && y0 < p.y + p.h - 1;
+    });
+    if (plainSpan) {
+      const dy = Math.abs(ya - yb);
+      const level = (pts: Pt[]) => pts.length === 2 && Math.abs(pts[0]!.y - pts[1]!.y) < 0.5;
+      if (dy <= LANE && level(la) && level(lb) && !foreign(la[0]!, lb[0]!)) {
+        points.length = 0;
+        points.push(la[0]!, lb[0]!);
+      } else if (dy <= LANE) {
+        points.push(...[...lb].reverse());
+      } else {
+        const list = laneIn.get(ga) ?? [i];
+        const idx = Math.max(0, list.indexOf(i));
+        const openL = s.a.pill.x + s.a.pill.w + 1;
+        const openR = s.b.pill.x - 1;
+        const mid = (openL + openR) / 2;
+        const x = Math.min(openR, Math.max(openL, mid + (idx - (list.length - 1) / 2) * LANE));
+        const endA = points[points.length - 1]!;
+        if (Math.abs(endA.x - x) > 0.5 || Math.abs(endA.y - ya) > 0.5) points.push({ x, y: ya });
+        points.push({ x, y: yb });
+        points.push(...[...lb].reverse());
+      }
+    } else if (Math.abs(x1 - x2) < 0.5) {
       join(points[points.length - 1]!, { x: x1, y: ya });
       join(points[points.length - 1]!, { x: x1, y: yb });
     } else {
@@ -1175,7 +1248,7 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       points.push({ x: x1, y }, { x: x2, y });
       join(points[points.length - 1]!, { x: x2, y: yb });
     }
-    points.push(...[...lb].reverse());
+    if (!plainSpan) points.push(...[...lb].reverse());
     return { wire: s.wire, points: clearHandles(points, handles) };
   });
 
