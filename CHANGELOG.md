@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.47 — 2026-12-19
+
+Wires that share a gap and change row elbow together at the board they leave, a lane apart. The long run stays parallel. When two pins would share a height, the runs stay a lane apart.
+
 ## 0.7.46 — 2026-12-18
 
 A wired column opens only for the lanes and the halo in that gap. A quiet column keeps the plain step when another column is busy. Two outlets that turn back around their own cells stay a lane apart.

@@ -1217,22 +1217,41 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     });
     if (plainSpan) {
       const dy = Math.abs(ya - yb);
+      const list = laneIn.get(ga) ?? [i];
+      // One wire's corner in the middle of the gap is what the next wire runs under.
+      // When any wire in the gap changes row, every wire elbows at the source, a lane apart,
+      // and the long part of the run stays parallel.
+      const bundle = list.length > 1 && list.some((j) => Math.abs(leads[j]!.a.at(-1)!.y - leads[j]!.b.at(-1)!.y) > LANE);
       const level = (pts: Pt[]) => pts.length === 2 && Math.abs(pts[0]!.y - pts[1]!.y) < 0.5;
-      if (dy <= LANE && toward && level(la) && level(lb) && !foreign(la[0]!, lb[0]!)) {
+      if (dy <= LANE && !bundle && toward && level(la) && level(lb) && !foreign(la[0]!, lb[0]!)) {
         points.length = 0;
         points.push(la[0]!, lb[0]!);
-      } else if (dy <= LANE) {
+      } else if (dy <= LANE && !bundle) {
         points.push(...[...lb].reverse());
       } else {
-        const list = laneIn.get(ga) ?? [i];
-        const idx = Math.max(0, list.indexOf(i));
-        const openL = s.a.pill.x + s.a.pill.w + 1;
-        const openR = s.b.pill.x - 1;
-        const mid = (openL + openR) / 2;
-        const x = Math.min(openR, Math.max(openL, mid + (idx - (list.length - 1) / 2) * LANE));
+        // The wire that starts higher elbows first, so the one below it does not run through that corner.
+        const order = [...list].sort((p, q) => leads[p]!.a.at(-1)!.y - leads[q]!.a.at(-1)!.y || p - q);
+        const idx = Math.max(0, order.indexOf(i));
+        const openL = s.a.pill.x + s.a.pill.w + STUB;
+        const openR = s.b.pill.x - STUB;
+        const x = Math.min(openR, openL + idx * LANE);
+        // Keep the parallel runs a lane apart when the pins would land them on top of each other.
+        const byDest = [...list].sort((p, q) => leads[p]!.b.at(-1)!.y - leads[q]!.b.at(-1)!.y || p - q);
+        let prev = -Infinity;
+        const tracks = new Map<number, number>();
+        for (const j of byDest) {
+          const want = leads[j]!.b.at(-1)!.y;
+          const y = Math.max(want, prev + LANE);
+          tracks.set(j, y);
+          prev = y;
+        }
+        const track = tracks.get(i)!;
         const endA = points[points.length - 1]!;
         if (Math.abs(endA.x - x) > 0.5 || Math.abs(endA.y - ya) > 0.5) points.push({ x, y: ya });
-        points.push({ x, y: yb });
+        points.push({ x, y: track });
+        const dest = lb.at(-1)!;
+        if (Math.abs(dest.x - x) > 0.5) points.push({ x: dest.x, y: track });
+        if (Math.abs(dest.y - track) > 0.5) points.push({ x: dest.x, y: dest.y });
         points.push(...[...lb].reverse());
       }
     } else if (Math.abs(x1 - x2) < 0.5) {
