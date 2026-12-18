@@ -505,7 +505,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
     host.querySelectorAll('.of-net-pick-chip').forEach((c) => c.remove());
     if (!pick) return;
     for (const a of pick.pins) {
-      const other = nets().find((n) => n.name !== pick!.net && n.pins.includes(a));
+      const taken = pick.seats[a] ?? (pick.bus ? 'pad' : 'top');
+      const other = nets().find((n) => n.name !== pick!.net && listsPin(n.pins, a) && seatOf(n, a) === taken);
       if (!other) continue;
       const pin = [...host.querySelectorAll<SVGGElement>('.map-pin')].find((p) => p.getAttribute('data-pin-anchor') === a);
       if (!pin) continue;
@@ -764,6 +765,9 @@ export function attachNetUi(h: NetUiHost): NetUi {
         return;
       }
       if (pick) {
+        pinMenu.hidden = true;
+        pinPop.hidden = true;
+        popAnchor = null;
         if (pin) {
           e.preventDefault();
           e.stopPropagation();
@@ -857,22 +861,9 @@ export function attachNetUi(h: NetUiHost): NetUi {
     pinPop.append(el('div', 'of-pin-pop-title', name));
     pinPop.append(el('div', '', rec ? [rec.colour, rec.name, rec.route && rec.route !== 'auto' ? rec.route : ''].filter(Boolean).join(' ') : 'No wire'));
     if (!rec) {
-      if (cell) {
-        const faceRow = el('div', 'of-pin-pop-row');
-        faceRow.append(el('span', '', 'On'));
-        for (const [value, label, tip] of [['top', '^', 'Pin header top'], ['pad', '−', 'PCB or matrix pad'], ['bottom', 'v', 'Pin header bottom']] as const) {
-          const b = popButton(label, false, () => startPick(null, anchor, false, value));
-          b.classList.add('of-pin-seat');
-          b.title = tip;
-          b.hidden = ro;
-          faceRow.append(b);
-        }
-        pinPop.append(faceRow);
-      } else {
-        const nw = popButton('New wire', false, () => startPick(null, anchor));
-        nw.hidden = ro;
-        pinPop.append(nw);
-      }
+      const nw = popButton('New wire', false, () => startPick(null, anchor));
+      nw.hidden = ro;
+      pinPop.append(nw);
     } else {
       const routeRow = el('div', 'of-pin-pop-row');
       routeRow.append(el('span', '', 'Route'));
@@ -891,26 +882,6 @@ export function attachNetUi(h: NetUiHost): NetUi {
         exitRow.append(b);
       }
       pinPop.append(exitRow);
-      const faceRow = el('div', 'of-pin-pop-row');
-      faceRow.append(el('span', '', 'On'));
-      const here = seatOf(rec, token);
-      for (const [value, label, tip] of [['top', '^', 'Pin header top'], ['pad', '−', 'PCB or matrix pad'], ['bottom', 'v', 'Pin header bottom']] as const) {
-        const b = popButton(label, here === value, () => commit((doc) => setNetPinFace(doc, rec.name, plainPin(token), value)));
-        b.classList.add('of-pin-seat');
-        b.title = tip;
-        b.disabled = ro;
-        faceRow.append(b);
-      }
-      pinPop.append(faceRow);
-      const bus = (fields.get(`net.${rec.name}`)?.bus ?? '').trim();
-      if (bus) {
-        const clear = popButton(`Clear ${bus}`, true, () => commit((doc) => setDataField(doc, `net.${rec.name}`, 'bus', null)));
-        clear.disabled = ro;
-        pinPop.append(clear);
-      }
-      const setBus = popButton('Set as bus', false, () => startPick(rec.name, null, true));
-      setBus.disabled = ro;
-      pinPop.append(setBus);
     }
     if (cell && owner) {
       const through = (fields.get(`${owner}.${cell}`)?.through ?? '').trim().toLowerCase() === 'yes';
@@ -940,6 +911,12 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   function openPin(anchor: string, clientX: number, clientY: number): void {
+    if (pick) {
+      pinMenu.hidden = true;
+      pinPop.hidden = true;
+      popAnchor = null;
+      return;
+    }
     pinMenu.hidden = true;
     popAt = { x: clientX, y: clientY };
     const netName = netListing(anchor);
@@ -964,7 +941,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
       renderBanner();
       styleSelection();
       markOthers();
-      if (popAnchor && !pinPop.hidden) fillPinPop(popAnchor);
+      if (pick) {
+        pinPop.hidden = true;
+        popAnchor = null;
+      } else if (popAnchor && !pinPop.hidden) fillPinPop(popAnchor);
     },
     restore(trailer) {
       const doc = h.getDoc();

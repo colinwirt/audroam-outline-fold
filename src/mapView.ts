@@ -335,6 +335,8 @@ export interface AutoPackOptions {
    * and do not run the router again.
    */
   keepWireRoom?: boolean;
+  /** Wire room to the right of each outline column. A missing entry keeps the ordinary gap. */
+  colGaps?: readonly number[];
   pinBands?: Record<string, { top: number; bottom: number }>;
   wireLeft?: number;
   wireRight?: number;
@@ -351,8 +353,10 @@ function publicPackKeys(nodes: OutlineNode[]): (n: OutlineNode) => string {
 export interface AutoPackResult {
   nodes: Record<string, MapPoint>;
   viewBox: MapViewBox;
-  /** Column gap this pack actually used, including wire room and the overlap bump. */
+  /** Widest column step this pack used. */
   columnGap: number;
+  /** Wire room to the right of each outline column. Zero keeps the ordinary gap. */
+  colGaps: number[];
   wireLeft: number;
   wireRight: number;
   pinBands: Record<string, { top: number; bottom: number }>;
@@ -1646,7 +1650,11 @@ export function autoPackPositions(
   const positions: Record<string, MapPoint> = {};
   const paintedSize = new Map<string, { w: number; h: number }>();
   const bandOf = new Map<string, { top: number; bottom: number }>();
-  let useGap = gapX;
+  let colGaps: number[] = opts.colGaps ? [...opts.colGaps] : [];
+  const stepGap = (col: number) => {
+    const wire = colGaps[col] ?? 0;
+    return wire > 0 ? wire : gapX;
+  };
   let wireLeft = opts.wireLeft ?? 0;
   let wireRight = opts.wireRight ?? 0;
   if (opts.pinBands) {
@@ -1848,7 +1856,7 @@ export function autoPackPositions(
         places.push({ id: b.id, x: left, y: innerTop, w: b.w, h: b.h, col, row: 0 });
         return { top, bottom: innerTop + b.h + b.bandBottom, right: left + b.w };
       }
-      const childLeft = left + b.w + useGap;
+      const childLeft = left + b.w + stepGap(col);
       let y = innerTop;
       const from = places.length;
       let right = childLeft;
@@ -1967,7 +1975,7 @@ export function autoPackPositions(
       const packed = placeCircuitBoards(owned, groupLeft, top + band.top, col, key);
       const spot = packed.places.find((p) => p.id === key)!;
       const noteCol = col + Math.max(...packed.places.map((p) => p.col)) + 1;
-      stackSideNotes(owned, packed.right + useGap, packed.top, depth + 1, noteCol);
+      stackSideNotes(owned, packed.right + gapX, packed.top, depth + 1, noteCol);
       positions[key] = { x: spot.x + spot.w / 2, y: spot.y + spot.h / 2, w: n.layout?.w };
       frames.push({
         key,
@@ -1983,7 +1991,7 @@ export function autoPackPositions(
     // Wire room is the gap between boards. A plain step keeps the ordinary
     // gap, so a chain with no circuit does not inherit the wire floor.
     const intoCircuit = kids.some((k) => isPin(k));
-    const childGroupLeft = groupLeft + painted.w + (intoCircuit ? useGap : gapX);
+    const childGroupLeft = groupLeft + painted.w + (intoCircuit ? stepGap(col) : gapX);
     const childDepth = n.cloud ? depth + 1 : depth;
     const innerTop = top + band.top;
     if (owned.length) {
@@ -1999,7 +2007,7 @@ export function autoPackPositions(
           if (prev) y += siblingGap(prev, kid, childDepth);
           const packed = placeCircuitBoards(owned, childGroupLeft, y, col + 1, null);
           const noteCol = col + 1 + Math.max(...packed.places.map((p) => p.col)) + 1;
-          stackSideNotes(owned, packed.right + useGap, packed.top, childDepth, noteCol);
+          stackSideNotes(owned, packed.right + gapX, packed.top, childDepth, noteCol);
           spans.push({ top: packed.top, bottom: packed.bottom });
           y = packed.bottom;
           placedCircuit = true;
@@ -2159,7 +2167,7 @@ export function autoPackPositions(
       place(y);
       return band.top + painted.h + band.bottom;
     }
-    const childGroupLeft = groupLeft + painted.w + useGap;
+    const childGroupLeft = groupLeft + painted.w + gapX;
     const childDepth = n.cloud ? depth + 1 : depth;
     const innerTop = top + band.top;
     let y = innerTop;
@@ -2257,31 +2265,53 @@ export function autoPackPositions(
       const hit = room.around.find((a) => a.x === f.pill.x && a.y === f.pill.y && a.w === f.pill.w && a.h === f.pill.h);
       if (hit && (hit.top || hit.bottom)) bandOf.set(f.key, { top: hit.top, bottom: hit.bottom });
     }
-    const need = room.columnGap.reduce((m, g) => Math.max(m, g), 0);
-    const grew = need > useGap || room.outerLeft > wireLeft || room.outerRight > wireRight || bandOf.size > 0;
-    if (need > useGap) useGap = need;
+    // Each column opens only for the wires in the gap on its right. A quiet
+    // column keeps the ordinary step, even when another gap is busy.
+    const leftOf = new Map<number, number>();
+    for (const f of frames) {
+      if (!f.pinBox || !f.id) continue;
+      const x = Math.round(f.pill.x);
+      const prev = leftOf.get(f.col);
+      if (prev === undefined || x < prev) leftOf.set(f.col, x);
+    }
+    const lefts = [...new Set(frames.filter((f) => f.pinBox && f.id).map((f) => Math.round(f.pill.x)))].sort((a, b) => a - b);
+    const next: number[] = [];
+    for (const [col, x] of leftOf) {
+      const at = lefts.indexOf(x);
+      const need = at < 0 ? 0 : room.columnGap[at] ?? 0;
+      if (need > 0) next[col] = Math.max(next[col] ?? 0, need);
+    }
+    const grew = next.some((g, i) => g > (colGaps[i] ?? 0)) || room.outerLeft > wireLeft || room.outerRight > wireRight || bandOf.size > 0;
+    colGaps = next;
     wireLeft = room.outerLeft;
     wireRight = room.outerRight;
     if (grew) packAt(columnLeft());
   }
 
-  // A wider pill can reach a later column of the row above. One extra column
-  // gap, per column between them, pulls that tail back so the rows can meet.
-  // A note with no pin boards keeps the ordinary column gap.
-  let bump = 0;
-  if (pinsPresent) for (let i = 0; i < frames.length; i++) {
-    const a = frames[i]!;
-    for (let j = i + 1; j < frames.length; j++) {
-      const b = frames[j]!;
-      const cols = Math.abs(a.col - b.col);
-      if (cols < 1) continue;
-      const overlap = Math.min(a.pill.x + a.pill.w, b.pill.x + b.pill.w) - Math.max(a.pill.x, b.pill.x);
-      if (overlap > 0.5) bump = Math.max(bump, Math.ceil(overlap / cols));
+  // A wider pill can reach a later column of the row above. Only the columns
+  // between those two pills open. A quiet column stays put.
+  if (pinsPresent) {
+    const extra: number[] = [];
+    for (let i = 0; i < frames.length; i++) {
+      const a = frames[i]!;
+      for (let j = i + 1; j < frames.length; j++) {
+        const b = frames[j]!;
+        const span = Math.abs(a.col - b.col);
+        if (span < 1) continue;
+        const overlap = Math.min(a.pill.x + a.pill.w, b.pill.x + b.pill.w) - Math.max(a.pill.x, b.pill.x);
+        if (overlap <= 0.5) continue;
+        const add = Math.ceil(overlap / span);
+        const leftCol = Math.min(a.col, b.col);
+        for (let c = leftCol; c < leftCol + span; c++) extra[c] = Math.max(extra[c] ?? 0, add);
+      }
     }
-  }
-  if (bump > 0) {
-    useGap += bump;
-    packAt(columnLeft());
+    let bumped = false;
+    for (let c = 0; c < extra.length; c++) {
+      if (!extra[c]) continue;
+      colGaps[c] = Math.max(colGaps[c] ?? 0, gapX) + extra[c]!;
+      bumped = true;
+    }
+    if (bumped) packAt(columnLeft());
   }
 
   let maxX = margin;
@@ -2301,7 +2331,8 @@ export function autoPackPositions(
   for (const [k, b] of bandOf) if (b.top || b.bottom) pinBands[k] = { top: b.top, bottom: b.bottom };
   return {
     nodes: positions,
-    columnGap: useGap,
+    columnGap: Math.max(gapX, ...colGaps.filter((g) => g > 0)),
+    colGaps,
     wireLeft,
     wireRight,
     pinBands,
@@ -2794,7 +2825,7 @@ export function createMapView(
   /** Pin centres baked into the current wire paths. */
   const pinAt = new Map<string, { x: number; y: number; w: number; h: number }>();
   /** Wire room from the last full pack. A plain fold reuses it. */
-  let settledRoom: { gap: number; left: number; right: number; bands: Record<string, { top: number; bottom: number }> } | null = null;
+  let settledRoom: { cols: number[]; left: number; right: number; bands: Record<string, { top: number; bottom: number }> } | null = null;
   let packKeep = false;
   /**
    * The next primary click on a fold handle is the click that follows a
@@ -6247,11 +6278,11 @@ export function createMapView(
         fontSize: resolveFontPx(undefined, layout.fontSize, doc.frontmatter?.fontSize),
         keyOf: vkey,
         ...(packKeep && settledRoom
-          ? { gapX: settledRoom.gap, keepWireRoom: true, pinBands: settledRoom.bands, wireLeft: settledRoom.left, wireRight: settledRoom.right }
+          ? { colGaps: settledRoom.cols, keepWireRoom: true, pinBands: settledRoom.bands, wireLeft: settledRoom.left, wireRight: settledRoom.right }
           : {}),
       });
       if (!packKeep) {
-        settledRoom = { gap: packed.columnGap, left: packed.wireLeft, right: packed.wireRight, bands: packed.pinBands };
+        settledRoom = { cols: packed.colGaps, left: packed.wireLeft, right: packed.wireRight, bands: packed.pinBands };
       }
       const merged: Record<string, MapPoint> = {};
       for (const [id, pos] of Object.entries(packed.nodes)) {

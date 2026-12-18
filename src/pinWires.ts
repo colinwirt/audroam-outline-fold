@@ -394,6 +394,8 @@ type Facing = 'r' | 'l';
 
 const STUB = 8;
 const LANE = 16;
+/** How far left of a pill the east-outlet check still calls a lane. */
+const OUTLET_WINDOW = 80;
 const LEFT_CHANNEL = 75;
 const CORNER = 5;
 const LABEL_H = 13;
@@ -655,7 +657,10 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     return edgeLead(p, facing, kind, STUB + lane * LANE, top, bottom, outX, start);
   }
   if (kind === 'down') return [start, { x: p.x, y: bottom }, { x: outX, y: bottom }];
-  if ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r')) return aroundOwnPin(p, facing, outX, start);
+  if ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r')) {
+    const laned = facing === 'r' ? pill.x + pill.w + STUB + lane * LANE : pill.x - STUB - lane * LANE;
+    return aroundOwnPin(p, facing, laned, start);
+  }
   return [start, { x: outX, y: p.y }];
 }
 
@@ -952,7 +957,6 @@ export interface WireRoom {
 }
 
 const WIRE_AIR = 6;
-const COLUMN_GAP_FLOOR = 150;
 
 interface WireHalo {
   top: number;
@@ -1056,13 +1060,19 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
   const groups = new Map<string, typeof ends>();
   for (const e of ends) {
     const band = bandOf(e.port, e.facing, e.route);
-    if (!band) continue;
-    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), band, e.facing].join(':');
+    // An east or west pin that turns back toward its partner leaves beside the cell.
+    // Those outlets share a lane list so two of them do not land on the same stub.
+    const away = (e.port.side === 'e' && e.facing === 'l') || (e.port.side === 'w' && e.facing === 'r');
+    const slot = band ?? (away ? 'stub' : null);
+    if (!slot) continue;
+    const key = [Math.round(e.port.pill.x), Math.round(e.port.pill.y), slot, e.facing].join(':');
     groups.set(key, [...(groups.get(key) ?? []), e]);
   }
   for (const [key, list] of groups) {
-    const facing = key.split(':')[3];
-    list.sort((p, q) => sortX(p) - sortX(q));
+    const parts = key.split(':');
+    const facing = parts[3];
+    const stub = parts[2] === 'stub';
+    list.sort((p, q) => (stub ? p.port.y - q.port.y || p.port.x - q.port.x : sortX(p) - sortX(q)));
     list.forEach((e, idx) => {
       const outward = facing === 'r' ? list.length - 1 - idx : idx;
       laneOf.set(e.i + e.side, outward);
@@ -1071,7 +1081,7 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
   // Runs over or under one pill that leave for opposite gaps share lanes only when they cannot meet.
   for (const [key, left] of groups) {
     const [x, y, kind, facing] = key.split(':');
-    if (facing !== 'l') continue;
+    if (facing !== 'l' || kind === 'stub') continue;
     const right = groups.get([x, y, kind, 'r'].join(':'));
     if (!right) continue;
     if (Math.min(...right.map(sortX)) >= Math.max(...left.map(sortX))) continue;
@@ -1177,9 +1187,9 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       points.push({ x: from.x, y }, { x: to.x, y }, to);
     };
     const gapOpen = s.b.pill.x >= s.a.pill.x + s.a.pill.w + 4;
-    // North and south still leave over or under. East and west pins that face
-    // each other, and a grid pin, stay in the open gap when that row is clear.
-    // A board that only sits in another row does not pull the wire off its row.
+    // North and south still leave over or under. A side pin stays in the open
+    // gap when that row is clear, including one that turns back around its own
+    // cell. A board that only sits in another row does not pull the wire off its row.
     const sideExit = (p: WirePort, facing: Facing) => exitOf(p, facing) === null;
     const facesPartner = (p: WirePort, facing: Facing) =>
       (p.side === 'e' && facing === 'r') || (p.side === 'w' && facing === 'l') || p.side === 'grid';
@@ -1190,9 +1200,13 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       const xIn = p.x + p.w > s.a.pill.x + s.a.pill.w + 1 && p.x < s.b.pill.x - 1;
       return xIn && p.y < y1 + 1 && p.y + p.h > y0 - 1;
     });
+    // A pin that faces away still crosses a clear row in that open gap. Its own
+    // lead has already turned around the cell. The straight shortcut stays only
+    // for two pins that already face each other, so that shortcut does not cut
+    // back across the board.
+    const toward = facesPartner(s.a, faceA(s)) && facesPartner(s.b, faceB(s));
     const plainSpan = gapOpen && gapClear && !s.wire.route && !plans[i]![0].route && !plans[i]![1].route
-      && sideExit(s.a, faceA(s)) && sideExit(s.b, faceB(s))
-      && facesPartner(s.a, faceA(s)) && facesPartner(s.b, faceB(s));
+      && sideExit(s.a, faceA(s)) && sideExit(s.b, faceB(s));
     const foreign = (a: Pt, b: Pt) => pills.some((p) => {
       if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
       const x0 = Math.min(a.x, b.x);
@@ -1204,7 +1218,7 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     if (plainSpan) {
       const dy = Math.abs(ya - yb);
       const level = (pts: Pt[]) => pts.length === 2 && Math.abs(pts[0]!.y - pts[1]!.y) < 0.5;
-      if (dy <= LANE && level(la) && level(lb) && !foreign(la[0]!, lb[0]!)) {
+      if (dy <= LANE && toward && level(la) && level(lb) && !foreign(la[0]!, lb[0]!)) {
         points.length = 0;
         points.push(la[0]!, lb[0]!);
       } else if (dy <= LANE) {
@@ -1275,7 +1289,16 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       continue;
     }
     const spread = list.length > 1 ? (list.length - 1) * LANE : 0;
-    columnGap.push(Math.max(COLUMN_GAP_FLOOR, Math.ceil(spread + beside + WIRE_AIR * 2 + (list.length || beside ? LABEL_H : 0))));
+    let need = Math.ceil(spread + beside + WIRE_AIR * 2 + (list.length || beside ? LABEL_H : 0));
+    // A pin that turns back parks its lane in the OUTLET_WINDOW beside its own pill.
+    // The other board's exit has to sit outside that window, or both lanes read as one.
+    const turned = (p: WirePort, facing: Facing) => (p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r');
+    const turnsBack = list.some((i) => {
+      const s = segments[i]!;
+      return turned(s.a, faceA(s)) || turned(s.b, faceB(s));
+    });
+    if (turnsBack) need = Math.max(need, OUTLET_WINDOW + STUB + CORNER);
+    columnGap.push(need);
   }
   const leftList = laneIn.get(-1) ?? [];
   const leftSpread = leftList.length > 1 ? ((leftList.length - 1) / 2) * LANE : 0;

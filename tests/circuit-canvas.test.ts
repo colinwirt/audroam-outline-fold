@@ -237,3 +237,52 @@ it('adding a pin to a bus lands on the pad from the bar, even when the click hit
   expect(rec?.faces['board.v2']).toBeUndefined();
   expect(rec?.faces['board.v3']).toBe('pad');
 });
+
+it('a pick warns only when another wire already uses that same place', () => {
+  document.body.innerHTML = '';
+  let doc = parse([
+    '- Board <p:v1@A1,v2@A2,v3@A3> <id:board>',
+    '',
+    '--- data ---',
+    'board/grid: 1x3',
+    'net.n7/colour: red',
+    'net.n7/pins: board.v1',
+    'net.n7/face: board.v1 pad',
+    'net.n7/bus: board.A1..A1',
+    'net.5v/colour: orange',
+    'net.5v/pins: board.v3',
+    'net.gnd/colour: black',
+    'net.gnd/pins: board.v2',
+    'net.gnd/face: board.v2 pad',
+    '---',
+    '',
+  ].join('\n'), { sessionIds: true });
+  const host = document.createElement('div');
+  Object.defineProperty(host, 'clientWidth', { value: 900 });
+  Object.defineProperty(host, 'clientHeight', { value: 600 });
+  document.body.append(host);
+  const layout = { version: 1, nodes: {}, _source: 'auto-pack' };
+  const mv = createMapView(host, {
+    getDoc: () => doc,
+    setDoc: (d) => { doc = d; },
+    getLayout: () => layout,
+    getFocusId: () => '',
+    setFocusId: () => {},
+  });
+  mv.paint();
+  const click = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true, button: 0 }));
+  const v3 = host.querySelector('.map-pin[data-pin-anchor="board.v3"]')!;
+  v3.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40, button: 2 }));
+  const card = host.querySelector('.of-pin-menu.is-detail');
+  expect(card?.textContent ?? '').not.toContain('Set as bus');
+  expect(card?.textContent ?? '').not.toContain('On');
+  click(host.querySelector('.map-pin[data-pin-anchor="board.v1"] [data-pin-seat="pad"]')!);
+  click([...host.querySelectorAll('.of-net-bar .of-net-btn')].find((b) => b.textContent === '+ Pin')!);
+  expect(host.querySelector('.of-pin-menu.is-detail')?.hasAttribute('hidden')).toBe(true);
+  click(v3.querySelector('[data-pin-seat="top"]')!);
+  expect([...host.querySelectorAll('.of-net-pick-chip')].map((c) => c.textContent)).toEqual([]);
+  v3.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 40, button: 2 }));
+  expect(host.querySelector('.of-pin-menu.is-detail')?.hasAttribute('hidden')).toBe(true);
+  click(host.querySelector('.map-pin[data-pin-anchor="board.v2"] [data-pin-seat="top"]')!);
+  expect([...host.querySelectorAll('.of-net-pick-chip')].map((c) => c.textContent)).toEqual(['in gnd']);
+});

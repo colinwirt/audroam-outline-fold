@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.46 — 2026-12-18
+
+A wired column opens only for the lanes and the halo in that gap. A quiet column keeps the plain step when another column is busy. Two outlets that turn back around their own cells stay a lane apart.
+
+A clear row is crossed in the open gap. The pin card stays closed while a pin is being added, and it does not offer a landing or a bus. "In use" is reported only when another wire already uses that same place.
+
 ## 0.7.45 — 2026-12-17
 
 Each pad is three landing spots: top, pad, and bottom. A hover names the place and the wire already there. While adding a pin, the bar's ^ − v chooses the landing, and a bus starts on the pad. A tap on the cell uses that choice. Wires already on the net stay where they are.
