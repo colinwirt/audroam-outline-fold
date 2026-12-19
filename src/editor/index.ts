@@ -15,6 +15,10 @@ import { canIndent, canOutdent, detectIndentUnit } from './outlineKeys.js';
 import { parseZoneText } from '../zoneText.js';
 import { normalizeTaskMarkers } from '../taskChrome.js';
 import { editTaskMarker, taskMarkAt } from '../task.js';
+import { taskProgressLabel } from '../task.js';
+import { parse as parseOutline } from '../parse.js';
+import { parsedLineOf } from '../sessionIndex.js';
+import type { OutlineNode } from '../types.js';
 import { serialize } from '../serialize.js';
 import type { SealSessions } from '../sealSession.js';
 import type { RegionId } from '../hostApi.js';
@@ -410,17 +414,23 @@ function caretOnLine(text: string, lineNo: number, col: number): number {
 export function zoneTaskMarks(line: string): { from: number; to: number; glyph: string } | null {
   const t = taskMarkAt(line);
   if (!t) return null;
-  return { from: t.from, to: t.to, glyph: t.state === 'open' ? '\u2610' : t.state === 'pending' ? '\u25A3' : '\u2611' };
+  const glyph = t.state === 'open' ? '\u2610' : t.state === 'pending' ? '\u25A3' : t.state === 'moved' ? '\u2197' : '\u2611';
+  if (t.state === 'moved') {
+    const target = line.slice(t.from + 2, t.to - 1).trim();
+    return { from: t.from, to: t.to, glyph: target ? `\u2197 ${target}` : '\u2197' };
+  }
+  return { from: t.from, to: t.to, glyph };
 }
 class TaskGlyph extends WidgetType {
   constructor(readonly glyph: string) { super(); }
   eq(o: TaskGlyph): boolean { return o.glyph === this.glyph; }
   toDOM(): HTMLElement {
     const s = document.createElement('span');
-    s.className = 'of-zone-task';
+    s.className = this.glyph.startsWith('\u2197') ? 'of-zone-task of-zone-task-moved' : 'of-zone-task';
     s.textContent = this.glyph;
-    s.setAttribute('role', 'checkbox');
-    s.setAttribute('aria-checked', this.glyph === '\u2610' ? 'false' : this.glyph === '\u25A3' ? 'mixed' : 'true');
+    s.setAttribute('role', this.glyph.startsWith('\u2197') ? 'img' : 'checkbox');
+    if (this.glyph.startsWith('\u2197')) s.setAttribute('aria-label', 'Moved');
+    else s.setAttribute('aria-checked', this.glyph === '\u2610' ? 'false' : this.glyph === '\u25A3' ? 'mixed' : 'true');
     return s;
   }
   // 0.4.15: let the view's mousedown handler see clicks on the glyph (CodeMirror checkbox-widget pattern).
@@ -449,6 +459,53 @@ const taskDecos = (v: EditorView): DecorationSet => {
   }
   return b.finish();
 };
+class ProgressBadge extends WidgetType {
+  constructor(readonly label: string) { super(); }
+  eq(o: ProgressBadge): boolean { return o.label === this.label; }
+  toDOM(): HTMLElement {
+    const s = document.createElement('span');
+    s.className = 'of-task-progress';
+    s.textContent = this.label;
+    return s;
+  }
+}
+/**
+ * Moved `[>]` lines are muted, and a parent whose descendants include tasks ends
+ * with its progress badge (`4/6`, or `4/6 · 2 moved`). Display only.
+ */
+export const movedTaskLines = ViewPlugin.fromClass(class {
+  decorations: DecorationSet;
+  constructor(v: EditorView) { this.decorations = movedDecos(v.state.doc.toString()); }
+  update(u: { docChanged: boolean; view: EditorView }) {
+    if (u.docChanged) this.decorations = movedDecos(u.view.state.doc.toString());
+  }
+}, { decorations: (p) => p.decorations });
+function movedDecos(text: string): DecorationSet {
+  const doc = parseOutline(text);
+  const lines = text.split('\n');
+  const ranges: { from: number; deco: Decoration }[] = [];
+  const starts: number[] = [];
+  let at = 0;
+  for (const l of lines) { starts.push(at); at += l.length + 1; }
+  const walk = (list: OutlineNode[]) => {
+    for (const n of list) {
+      const ln = parsedLineOf(n);
+      if (ln != null && ln < lines.length) {
+        if (n.task === 'moved') ranges.push({ from: starts[ln]!, deco: Decoration.line({ class: 'of-cm-task-moved' }) });
+        const progress = taskProgressLabel(n);
+        if (progress) {
+          const end = starts[ln]! + lines[ln]!.replace(/\r$/, '').length;
+          ranges.push({ from: end, deco: Decoration.widget({ widget: new ProgressBadge(progress), side: 1 }) });
+        }
+      }
+      if (n.children?.length) walk(n.children);
+    }
+  };
+  walk(doc.nodes);
+  ranges.sort((a, b) => a.from - b.from);
+  return Decoration.set(ranges.map((r) => r.deco.range(r.from)), true);
+}
+
 /**
  * Task markers render as ☐ / ☑ / ▣ (display only; the text stays `[ ]` / `[x]` / `[-]`).
  * 0.4.12: one decoration for the main editor and every zone editor.
@@ -598,6 +655,7 @@ class SecureZone extends WidgetType {
           drawSelection(),
           zoneCaret,
           taskGlyphs,
+          movedTaskLines,
           EditorView.updateListener.of((u) => {
             if (!u.docChanged || applying) return;
             const d = sessions.get(region).doc;

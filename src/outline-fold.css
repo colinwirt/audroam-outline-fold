@@ -314,6 +314,45 @@
 .of-task[aria-disabled='true'] {
   cursor: default;
 }
+/* Moved [>]: muted row and the arrow glyph, in Outline, Map and Text. */
+.of-task-moved-row > .of-row .of-title,
+.of-cm-task-moved {
+  color: var(--muted, var(--of-muted, #8b9bab));
+}
+.map-node.task-moved .map-label {
+  fill: var(--map-node-muted, #8b9bab);
+}
+.of-zone-task-moved {
+  color: var(--muted, var(--of-muted, #8b9bab));
+}
+.of-moved-link {
+  flex: none;
+  margin-left: 6px;
+  padding: 0 6px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, var(--of-muted, #8b9bab));
+  font-size: 0.8em;
+  text-decoration: none;
+  cursor: pointer;
+}
+.map-moved-link .map-note-link {
+  fill: var(--map-node-muted, #8b9bab);
+  text-decoration: underline;
+}
+.of-task-progress {
+  flex: none;
+  margin-left: 6px;
+  color: var(--muted, var(--of-muted, #8b9bab));
+  font-size: 0.8em;
+  white-space: nowrap;
+}
+.map-task-progress {
+  fill: var(--map-node-muted, #8b9bab);
+  font-family: var(--of-font);
+  font-size: 11px;
+}
 .of-note-link {
   flex: none;
   border: 0;

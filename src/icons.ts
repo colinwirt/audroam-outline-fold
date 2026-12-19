@@ -20,7 +20,8 @@ export type IconName =
   | 'pending-approve'
   | 'task-open'
   | 'task-done'
-  | 'task-pending';
+  | 'task-pending'
+  | 'task-moved';
 
 const gold = '#C9A227';
 const muted = '#8b9bab';
@@ -104,6 +105,12 @@ export const ICONS: Record<IconName, string> = {
     'task pending',
     muted,
   ),
+  /** Rounded square + arrow pointing up and right: moved task. */
+  'task-moved': svg(
+    '<rect x="5" y="5" width="14" height="14" rx="3"/><path d="M9 15 15 9"/><path d="M10.5 9H15v4.5"/>',
+    'task moved',
+    muted,
+  ),
 };
 
 export function iconForNode(kind?: string, flags?: string[]): string {
@@ -116,7 +123,8 @@ export function iconForNode(kind?: string, flags?: string[]): string {
 }
 
 /** SVG for a task state (Map lead / Outline chrome). */
-export function iconForTask(state: 'open' | 'done' | 'pending'): string {
+export function iconForTask(state: 'open' | 'done' | 'pending' | 'moved'): string {
+  if (state === 'moved') return ICONS['task-moved'];
   if (state === 'done') return ICONS['task-done'];
   if (state === 'pending') return ICONS['task-pending'];
   return ICONS['task-open'];

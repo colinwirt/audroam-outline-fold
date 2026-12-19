@@ -5,7 +5,9 @@ import { timeLeafKind } from './timeLeaf.js';
 import { isBlankNode } from './sessionIndex.js';
 import { captionToHtml, showsAsCode } from './captionRich.js';
 import { iconForNode, iconForTask } from './icons.js';
-import { jumpChipLabel, noteLinkHref, resolveJumps, stripLinkTags } from './taskChrome.js';
+import { jumpChipLabel, movedExternalHref, movedNoteId, noteLinkHref, resolveJumps, stripLinkTags } from './taskChrome.js';
+import { noteUriTemplate } from './linkTemplates.js';
+import { taskProgressLabel } from './task.js';
 import { hasSealed } from './sealed.js';
 import { tagSummaries } from './tagPlugins.js';
 import { defaultTagRegistry } from './defaultTags.js';
@@ -121,7 +123,9 @@ function renderNode(
         ? 'Mark open'
         : node.task === 'pending'
           ? 'Mark done'
-          : 'Mark in progress';
+          : node.task === 'moved'
+            ? 'Moved. Mark open'
+            : 'Mark in progress';
     const svg = iconForTask(node.task);
     if (interactiveTasks) {
       taskChrome = `<button type="button" class="${p}-task ${p}-task-${node.task}" data-toggle-task="${esc(node.sessionKey)}" data-testid="of-task-${esc(domId)}" role="checkbox" aria-checked="${checked}" aria-label="${taskLabel}" tabindex="-1">${svg}</button>`;
@@ -136,6 +140,32 @@ function renderNode(
       : '';
 
   const notePattern = doc.frontmatter?.noteUri || opts.noteUri;
+
+  // Moved `[>N]` / `[>url]`: a pill to where the task is now managed. `[>N]` uses
+  // the `<t:N>` URL template (layout block, then host option, then default).
+  let movedPill = '';
+  if (node.task === 'moved' && node.movedTo) {
+    const mid = movedNoteId(node.movedTo);
+    if (mid) {
+      const href = noteLinkHref(noteUriTemplate('noteUri', doc.frontmatter, { noteUri: opts.noteUri }) ?? undefined, mid);
+      const info = opts.movedTaskInfo?.(mid);
+      const hover = info ? `${info.title}${info.state ? ` (${info.state})` : ''}` : `Moved to #${mid}`;
+      const attrs = `class="${p}-moved-link" data-moved-to="${esc(mid)}" data-note-link="${esc(mid)}" data-note-node="${esc(domId ?? '')}" data-testid="of-moved-${esc(mid)}" title="${esc(hover)}"`;
+      movedPill = href
+        ? `<a ${attrs} href="${esc(href)}" target="_blank" rel="noopener noreferrer">#${esc(mid)}</a>`
+        : `<button type="button" ${attrs} tabindex="-1">#${esc(mid)}</button>`;
+    } else {
+      const ext = movedExternalHref(node.movedTo);
+      const label = esc(node.movedTo);
+      movedPill = ext
+        ? `<a class="${p}-moved-link ${p}-moved-external" data-moved-to="${esc(node.movedTo)}" href="${esc(ext)}" target="_blank" rel="noopener noreferrer" title="${esc(node.movedTo)}">${label}</a>`
+        : `<span class="${p}-moved-link ${p}-moved-external" data-moved-to="${esc(node.movedTo)}">${label}</span>`;
+    }
+  }
+  const progress = taskProgressLabel(node);
+  const progressBadge = progress
+    ? `<span class="${p}-task-progress" data-testid="of-progress">${esc(progress)}</span>`
+    : '';
   const noteChips = (node.noteLinks || [])
     .map((pnid) => {
       const href = noteLinkHref(notePattern, pnid);
@@ -184,8 +214,8 @@ function renderNode(
     ? ` aria-expanded="${collapsed ? 'false' : 'true'}"`
     : '';
 
-  return `<li role="treeitem" class="${p}-node${collapsed ? ` ${p}-collapsed` : ''}${locked ? ` ${p}-locked` : ''}${open ? ` ${p}-region-open` : ''}${node.regionRoot ? ` ${p}-region ${p}-region-${node.regionRoot}` : ''}${node.task ? ` ${p}-has-task` : ''}${node.cloud ? ` ${p}-cloud` : ''}${cloudColour ? ` ${p}-cloud-${cloudColour}` : ''}${colour ? ` ${p}-colour ${p}-colour-${colour}${fill ? ` ${p}-colour-fill` : ''}` : ''}" tabindex="-1" aria-level="${ariaLevel}"${ariaExpanded} ${dataAttrs}>
-  <div class="${p}-row">${foldBtn}${taskChrome}${icon}${node.icon ? nodeIconHtml(node.icon, p) : ''}<span class="${p}-title">${caption}${colour ? `<span class="${p}-sr">, ${colour}</span>` : ''}</span>${threadChip}${noteChips}${jumpChips}${tagChips}${kidChip}${zoneTools}${unlockBtn}</div>
+  return `<li role="treeitem" class="${p}-node${collapsed ? ` ${p}-collapsed` : ''}${locked ? ` ${p}-locked` : ''}${open ? ` ${p}-region-open` : ''}${node.regionRoot ? ` ${p}-region ${p}-region-${node.regionRoot}` : ''}${node.task ? ` ${p}-has-task` : ''}${node.task === 'moved' ? ` ${p}-task-moved-row` : ''}${node.cloud ? ` ${p}-cloud` : ''}${cloudColour ? ` ${p}-cloud-${cloudColour}` : ''}${colour ? ` ${p}-colour ${p}-colour-${colour}${fill ? ` ${p}-colour-fill` : ''}` : ''}" tabindex="-1" aria-level="${ariaLevel}"${ariaExpanded} ${dataAttrs}>
+  <div class="${p}-row">${foldBtn}${taskChrome}${icon}${node.icon ? nodeIconHtml(node.icon, p) : ''}<span class="${p}-title">${caption}${colour ? `<span class="${p}-sr">, ${colour}</span>` : ''}</span>${movedPill}${progressBadge}${threadChip}${noteChips}${jumpChips}${tagChips}${kidChip}${zoneTools}${unlockBtn}</div>
   ${body}${kids}
 </li>`;
 }
@@ -212,6 +242,7 @@ export function toHtml(doc: OutlineFoldDoc, options: ToHtmlOptions = {}): string
     ariaLabel: options.ariaLabel,
     interactiveTasks: options.interactiveTasks,
     noteUri: options.noteUri,
+    movedTaskInfo: options.movedTaskInfo,
     ids: new Set([...collectIds(doc.nodes), ...pinAnchors(doc).keys()]),
   };
   const p = opts.classPrefix;

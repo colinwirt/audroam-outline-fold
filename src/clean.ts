@@ -1,4 +1,5 @@
 import { parse } from './parse.js';
+import { taskMarkerText } from './taskChrome.js';
 import { ID_CHARS } from './ids.js';
 import { peelTrailingSections } from './payloads.js';
 import type { OutlineNode } from './types.js';
@@ -106,7 +107,7 @@ export function cleanMarkdown(text: string, opts?: CleanMarkdownOptions): string
   const out: string[] = [];
   const walk = (list: OutlineNode[]) => {
     for (const n of list) {
-      const box = tasks && n.task ? (n.task === 'done' ? '[x] ' : n.task === 'pending' ? '[-] ' : '[ ] ') : '';
+      const box = tasks && n.task ? taskMarkerText(n.task, n.movedTo) : '';
       const title = replaceOutsideCode(n.title, STRAY_TAG, () => '').replace(/[ \t]{2,}/g, ' ').trim();
       out.push(`${'  '.repeat(n.depth)}- ${box}${title}`);
       if (n.children?.length) walk(n.children);

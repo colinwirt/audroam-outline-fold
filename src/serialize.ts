@@ -7,15 +7,14 @@ import { canonTag, spelledTag } from './tagSpelling.js';
 import { markdownLinkSpans, parseHopTarget } from './captionRich.js';
 import { assertWritable } from './readOnly.js';
 import { ID_CHARS, ID_PATTERN } from './ids.js';
+import { normalizeMovedTarget, taskMarkerText } from './taskChrome.js';
 import type { ParsedBlock } from './trailingBlocks.js';
 import type { NodeTag, OutlineFoldDoc, OutlineNode, TaskState } from './types.js';
 
 const DEFAULT_COLLAPSED = '(+)';
 
-function taskMarker(task: TaskState): string {
-  if (task === 'done') return '[x] ';
-  if (task === 'pending') return '[-] ';
-  return '[ ] ';
+function taskMarker(task: TaskState, movedTo?: string): string {
+  return taskMarkerText(task, task === 'moved' ? normalizeMovedTarget(movedTo) : undefined);
 }
 
 /**
@@ -174,7 +173,7 @@ function serializeNode(
     doc.frontmatter?.collapsedMarker ?? DEFAULT_COLLAPSED;
   const expandedMarker = doc.frontmatter?.expandedMarker;
   const indent = '  '.repeat(node.depth);
-  const lead = (node.task ? taskMarker(node.task) : '') + (leadIcon(node) ? `${leadIcon(node)} ` : '');
+  const lead = (node.task ? taskMarker(node.task, node.movedTo) : '') + (leadIcon(node) ? `${leadIcon(node)} ` : '');
   const inline = inlineLinks(node);
   let line = `${indent}- ${lead}${inline.title}${formatTrailingSpans(node, inline)}`;
   // Never write (+) on a node with no children.

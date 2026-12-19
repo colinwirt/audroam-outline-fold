@@ -3,6 +3,7 @@
  * Prefer structured `node.task` / `node.action` / `node.thread` from parse when set.
  * Leading task markers only — mid-caption brackets and ballot boxes stay text.
  * Open: `[ ]`, `[]`, or `☐`. Done: `[x]` or `☑`. Pending: `[-]`.
+ * Moved: `[>]`, `[>40944]`, `[>https://…]`.
  */
 
 import { captionVisibleText, captionWithoutLinks } from './captionRich.js';
@@ -12,6 +13,8 @@ export type { TaskState } from './types.js';
 
 export interface ParsedTask {
   state: TaskState;
+  /** `[>N]` / `[>url]` target after normalising, moved state only. */
+  movedTo?: string;
   /** Title with leading `[ ]`/`[x]`/`[-]` removed (tags intact). */
   label: string;
 }
@@ -32,8 +35,43 @@ const DONE_GLYPH = '\u2611\u2612\u2713\u2714\u2705';
 
 /** `[ ]`, `[]`, `[x]`/`[X]`, `[-]` and unicode dashes. Whitespace after the bracket is required. */
 const LEADING_BRACKETS = new RegExp(
-  `^\\s*\\[(?:([xX])|([${DASH}])|(\\s*))\\]\\s+`,
+  `^\\s*\\[(?:([xX])|([${DASH}])|>\\s*([^\\]\\s]*)\\s*|(\\s*))\\]\\s+`,
 );
+
+/** Audroam note view URL, stored as the bare id. */
+const AUDROAM_NOTE_URL = /^https?:\/\/b\.audroam\.com\/view\/pnid\/(\d+)\/?$/i;
+
+/** `[>…]` target: digits stay, an Audroam note URL becomes its id, other text as typed. */
+export function normalizeMovedTarget(raw: string | undefined): string | undefined {
+  const t = String(raw ?? '').trim();
+  if (!t) return undefined;
+  const m = t.match(AUDROAM_NOTE_URL);
+  return m ? m[1] : t;
+}
+
+/** Note id when the moved target is numeric (`[>40944]`), else null. */
+export function movedNoteId(target: string | undefined | null): string | null {
+  return target && /^\d+$/.test(target) ? target : null;
+}
+
+/** External http(s) URL when the moved target is one, else null. */
+export function movedExternalHref(target: string | undefined | null): string | null {
+  if (!target || movedNoteId(target)) return null;
+  try {
+    const url = new URL(target);
+    return url.protocol === 'http:' || url.protocol === 'https:' ? url.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The leading marker for a state (and moved target), with its trailing space. */
+export function taskMarkerText(state: TaskState, movedTo?: string): string {
+  if (state === 'done') return '[x] ';
+  if (state === 'pending') return '[-] ';
+  if (state === 'moved') return `[>${movedTo ?? ''}] `;
+  return '[ ] ';
+}
 /** Leading `☐` / `☑` and the same family. A space after the glyph is required. */
 const LEADING_GLYPH = new RegExp(
   `^\\s*([${OPEN_GLYPH}${DONE_GLYPH}])\\s+`,
@@ -68,6 +106,10 @@ export function parseLeadingTask(title: string): ParsedTask | null {
   }
   const m = text.match(LEADING_BRACKETS);
   if (!m) return null;
+  if (m[3] !== undefined) {
+    const movedTo = normalizeMovedTarget(m[3]);
+    return { state: 'moved', ...(movedTo ? { movedTo } : {}), label: text.slice(m[0].length) };
+  }
   return {
     state: taskStateFromMatch(m[1], m[2]),
     label: text.slice(m[0].length),
@@ -129,9 +171,8 @@ export function parseThreadTag(title: string): string | null {
 }
 
 /** Rewrite leading `[ ]` ↔ `[x]`; if no marker, prepend for `to`. */
-export function toggleTaskMarker(title: string, to: TaskState): string {
-  const marker =
-    to === 'done' ? '[x] ' : to === 'pending' ? '[-] ' : '[ ] ';
+export function toggleTaskMarker(title: string, to: TaskState, movedTo?: string): string {
+  const marker = taskMarkerText(to, movedTo);
   const parsed = parseLeadingTask(title);
   if (parsed) {
     const text = String(title);

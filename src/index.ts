@@ -426,6 +426,10 @@ export {
   findNodeById,
   noteLinkHref,
   stripLinkTags,
+  normalizeMovedTarget,
+  movedNoteId,
+  movedExternalHref,
+  taskMarkerText,
   type ParsedTask,
 } from './taskChrome.js';
 
@@ -440,6 +444,9 @@ export {
   setTaskLine,
   setTaskAtLine,
   shouldFireAction,
+  taskProgress,
+  taskProgressLabel,
+  type TaskProgress,
 } from './task.js';
 
 export {

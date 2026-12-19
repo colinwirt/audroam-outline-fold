@@ -48,6 +48,15 @@ const NOTE_CHIP_GAP = 6;
 const NOTE_CHIP_TRAIL = 10;
 const NOTE_CHIP_CHAR = 7.2;
 
+/** External moved target on the Map: its host, or the text when it is not a URL. */
+export function movedExternalLabel(target: string): string {
+  try {
+    return new URL(target).host || target;
+  } catch {
+    return target;
+  }
+}
+
 export function noteChipLabel(pnid: string): string {
   return `#${pnid}`;
 }
@@ -85,13 +94,21 @@ export interface MapChipSpec {
   noteLinks?: string[];
   /** `<r:x>` jumps with the label to draw (the target's caption, or the id when it is not in the map). */
   jumps?: { id: string; label: string }[];
+  /** Moved `[>N]`: the note id drawn first in the chip row as the moved pill. */
+  movedTo?: string;
+  /** Moved `[>url]` to another site: the URL drawn as an external pill. */
+  movedHref?: string;
+  /** Progress badge on a parent with task descendants, e.g. `4/6 · 2 moved`. */
+  progress?: string;
 }
 
 export interface MapChipPiece {
-  kind: 'thread' | 'note' | 'jump';
+  kind: 'thread' | 'note' | 'jump' | 'moved-external' | 'progress';
   id: string;
   label: string;
   w: number;
+  /** The `#N` note chip that is a moved `[>N]` pill. */
+  moved?: boolean;
 }
 
 function textW(text: string, px: number, bold: boolean, perChar: number): number {
@@ -109,7 +126,14 @@ export function mapChipPieces(spec: MapChipSpec): MapChipPiece[] {
       w: textW(THREAD_CHIP_LABEL, THREAD_CHIP_FONT, false, 6.2) + THREAD_CHIP_PAD * 2,
     });
   }
-  for (const p of noteChipPieces(spec.noteLinks || [])) out.push({ kind: 'note', ...p });
+  for (const p of noteChipPieces(spec.noteLinks || [])) out.push({ kind: 'note', ...p, ...(p.id === spec.movedTo ? { moved: true } : {}) });
+  if (spec.movedHref) {
+    const label = movedExternalLabel(spec.movedHref);
+    out.push({ kind: 'moved-external', id: spec.movedHref, label, w: textW(label, JUMP_CHIP_FONT, false, NOTE_CHIP_CHAR) });
+  }
+  if (spec.progress) {
+    out.push({ kind: 'progress', id: '', label: spec.progress, w: textW(spec.progress, JUMP_CHIP_FONT, false, NOTE_CHIP_CHAR) });
+  }
   for (const j of spec.jumps || []) {
     out.push({ kind: 'jump', id: j.id, label: j.label, w: textW(j.label, JUMP_CHIP_FONT, true, NOTE_CHIP_CHAR) });
   }
@@ -397,6 +421,9 @@ export interface MeasurePillOpts {
   thread?: boolean;
   /** `<r:x>` jump chips after the `#N` chips (0.2.34). */
   jumps?: { id: string; label: string }[];
+  movedTo?: string;
+  movedHref?: string;
+  progress?: string;
   /** Reserve height for more/less chrome when truncated or expanded-from-clip. */
   reserveMoreAffordance?: boolean;
   /** Measure the caption at 600, as an open or pending task paints it (0.2.38). */
@@ -831,7 +858,7 @@ function measurePillAt(label: string, opts: MeasurePillOpts): MeasuredPill {
     ? Math.round(widthPx)
     : Math.max(MIN_TEXT_W, Math.round(widest + padLeft + padRight));
   const roomAfter = Math.max(0, textW - padLeft - widest);
-  const chipSpan = mapChipSpan({ thread: opts.thread, noteLinks: opts.noteLinks, jumps: opts.jumps });
+  const chipSpan = mapChipSpan({ thread: opts.thread, noteLinks: opts.noteLinks, jumps: opts.jumps, movedTo: opts.movedTo, movedHref: opts.movedHref, progress: opts.progress });
   const noteExtra = Math.ceil(Math.max(0, chipSpan - roomAfter));
   const lineCount = Math.max(1, wrapped.lines.length);
   const box = lineBox(fontPx);

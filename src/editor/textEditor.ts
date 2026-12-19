@@ -20,7 +20,7 @@ const isSealedLine = (line: string): boolean => /<enc:[A-Za-z0-9_.-]+>/.test(lin
 import { Compartment, EditorState, StateEffect, Transaction, StateField, type Extension, type Text } from '@codemirror/state';
 import { EditorView, Decoration, WidgetType, keymap, drawSelection, highlightActiveLine, type DecorationSet } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
-import { taskGlyphs, outlineEditor, refreshZones, missingZones, zoneRenderFailures, scrollFocusedZone, ZONE_ERROR_EVENT, type OutlineEditorOptions } from './index.js';
+import { taskGlyphs, movedTaskLines, outlineEditor, refreshZones, missingZones, zoneRenderFailures, scrollFocusedZone, ZONE_ERROR_EVENT, type OutlineEditorOptions } from './index.js';
 export { missingZones, zoneRenderFailures, ZONE_ERROR_EVENT };
 import { autoWrapCh } from '../mapFit.js';
 import { DEFAULT_WRAP_CH } from '../mapLabel.js';
@@ -386,6 +386,7 @@ function buildEditor(host: HTMLElement, initial: string, opts: TextEditorOptions
     // Grey caret row. Follow in text moves this caret when Map focus changes.
     highlightActiveLine(),
     taskGlyphs,
+    movedTaskLines,
     // 0.5.18: `:` emoji / clipart typeahead (EP-2).
     iconTypeahead(),
     shortcodeGlyphs(),

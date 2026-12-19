@@ -20,8 +20,8 @@ export type NodeKind =
   | 'session'
   | string;
 
-/** Task checkbox state from leading `[ ]` / `[x]` / `[-]`. */
-export type TaskState = 'open' | 'done' | 'pending';
+/** Task checkbox state from leading `[ ]` / `[x]` / `[-]` / `[>]` (moved). */
+export type TaskState = 'open' | 'done' | 'pending' | 'moved';
 
 /**
  * Sealed payload on a node (v0.2).
@@ -104,6 +104,12 @@ export interface OutlineNode {
   regionRoot?: 'sealed' | 'record';
   /** Leading `[ ]` / `[x]` / `[-]` → task chrome (ASCII stripped from visible label). */
   task?: TaskState;
+  /**
+   * Moved task (`[>…]`): where the task is now managed. Digits are a note id
+   * (`[>40944]`, addressed like `<t:40944>` and not matched to node ids); anything
+   * else is an external URL kept as typed. Absent for a bare `[>]`.
+   */
+  movedTo?: string;
   /**
    * 0.5.18 (EP-1): the node icon, a leading token after the task marker: one emoji
    * character, a built-in clipart `:name:`, or its `<icon:name>` alias, kept as written.
@@ -353,6 +359,11 @@ export interface ToHtmlOptions {
    * `{id}` is replaced with the `<t:N>` id. http(s) or a root-relative path.
    */
   noteUri?: string;
+  /**
+   * Moved task pill hover: title and state of the managing task `[>N]`.
+   * Host lookup; without it the hover reads `Moved to #N`.
+   */
+  movedTaskInfo?: (id: string) => { title: string; state?: string } | null | undefined;
 }
 
 /** How colon tags were written when not `<name:value>`. See `OutlineNode.tagSpellings`. */

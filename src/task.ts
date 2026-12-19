@@ -28,8 +28,12 @@ function findMutable(nodes: OutlineNode[], key: SessionKey): OutlineNode | null 
   return null;
 }
 
-/** Next state when clicking the task control: open → pending → done → open. */
+/**
+ * Next state when clicking the task control: open → pending → done → open.
+ * A moved `[>]` task is set by writing the marker; a click on it reopens it.
+ */
 export function nextTaskState(from: TaskState): TaskState {
+  if (from === 'moved') return 'open';
   if (from === 'open') return 'pending';
   if (from === 'pending') return 'done';
   return 'open';
@@ -74,6 +78,7 @@ export function toggleTask(
   const from = node.task;
   const to = nextTaskState(from);
   node.task = to;
+  delete node.movedTo;
   return { doc: next, from, to, node };
 }
 
@@ -98,6 +103,7 @@ export function setTask(
   if (from === to) return null;
   if (to === null) delete node.task;
   else node.task = to;
+  if (to !== 'moved') delete node.movedTo;
   return { doc: next, from, to, node };
 }
 
@@ -109,12 +115,12 @@ export function shouldFireAction(from: TaskState, to: TaskState): boolean {
   return to === 'done' && from !== 'done';
 }
 
-const STATE_MARK: Record<TaskState, string> = { open: ' ', pending: '-', done: 'x' } as Record<TaskState, string>;
+const STATE_MARK: Record<TaskState, string> = { open: ' ', pending: '-', done: 'x', moved: '>' };
 /**
  * `[ ]`, `[]`, `[-]`, `[x]` / `[X]` at the start of a line. A list bullet is optional.
  * The inside may be empty. A space after the box is required, the same rule as parse.
  */
-const TASK_MARK = /^(\s*(?:[-*+]\s+)?)\[([ xX-]*)\](?=\s)/;
+const TASK_MARK = /^(\s*(?:[-*+]\s+)?)\[(?:([ xX-]*)|(>\s*[^\]\s]*\s*))\](?=\s)/;
 
 function stateOfInner(inner: string): TaskState | null {
   if (inner === 'x' || inner === 'X') return 'done';
@@ -123,14 +129,55 @@ function stateOfInner(inner: string): TaskState | null {
   return null;
 }
 
+export interface TaskProgress {
+  total: number;
+  open: number;
+  pending: number;
+  done: number;
+  /** `[>]` moved tasks, also counted in `closed`. */
+  moved: number;
+  /** Done plus moved. */
+  closed: number;
+}
+
+/** Task counts over a list of nodes and their descendants. Moved `[>]` counts as closed. */
+export function taskProgress(nodes: readonly OutlineNode[]): TaskProgress {
+  const p: TaskProgress = { total: 0, open: 0, pending: 0, done: 0, moved: 0, closed: 0 };
+  const walk = (list: readonly OutlineNode[]) => {
+    for (const n of list) {
+      if (n.task) {
+        p.total += 1;
+        p[n.task] += 1;
+        if (n.task === 'done' || n.task === 'moved') p.closed += 1;
+      }
+      if (n.children?.length) walk(n.children);
+    }
+  };
+  walk(nodes);
+  return p;
+}
+
+/**
+ * Progress badge for a parent whose descendants include tasks: `4/6`, or
+ * `4/6 · 2 moved` when some are moved. Empty when there are no descendant tasks.
+ */
+export function taskProgressLabel(node: OutlineNode): string {
+  if (!node.children?.length) return '';
+  const p = taskProgress(node.children);
+  if (!p.total) return '';
+  const base = `${p.closed}/${p.total}`;
+  return p.moved > 0 ? `${base} · ${p.moved} moved` : base;
+}
+
 /** The `[ ]` span on a line, or null when the line is not a task. */
 export function taskMarkAt(line: string): { from: number; to: number; state: TaskState } | null {
   const m = TASK_MARK.exec(line);
   if (!m) return null;
-  const state = stateOfInner(m[2]!);
+  const state: TaskState | null = m[3] !== undefined ? 'moved' : stateOfInner(m[2]!);
   if (!state) return null;
   const from = m[1]!.length;
-  return { from, to: from + 2 + m[2]!.length, state };
+  const inner = m[3] ?? m[2]!;
+  return { from, to: from + 2 + inner.length, state };
 }
 
 /** Replace the bracket contents with the next mark. Null when the line is not a task. */

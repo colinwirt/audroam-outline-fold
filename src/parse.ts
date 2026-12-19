@@ -276,6 +276,7 @@ function parseTitleAndMeta(
   inlineCollapsed?: boolean;
   inlineExpanded?: boolean;
   task?: TaskState;
+  movedTo?: string;
   icon?: string;
   cloud?: string;
   img?: string;
@@ -300,6 +301,7 @@ function parseTitleAndMeta(
   let dbRef: string | undefined;
   let sealed: SealedPayload | undefined;
   let task: TaskState | undefined;
+  let movedTo: string | undefined;
   let action: string | undefined;
   let thread: string | undefined;
   // A colon tag as written, when it is not `<name:value>` (`<id : x>`). Last one read wins,
@@ -327,6 +329,7 @@ function parseTitleAndMeta(
     const leading = parseLeadingTask(rest);
     if (leading) {
       task = leading.state;
+      movedTo = leading.movedTo;
       rest = leading.label;
     }
   }
@@ -666,6 +669,7 @@ function parseTitleAndMeta(
     inlineCollapsed,
     inlineExpanded,
     task,
+    movedTo,
     icon,
     cloud,
     img,
@@ -798,6 +802,7 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
     if (meta.dbRef) node.dbRef = meta.dbRef;
     if (meta.sealed) node.sealed = meta.sealed;
     if (meta.task) node.task = meta.task;
+    if (meta.task === 'moved' && meta.movedTo) node.movedTo = meta.movedTo;
     if (meta.icon) node.icon = meta.icon;
     if (meta.cloud) node.cloud = meta.cloud;
     if (meta.img) node.img = meta.img;

@@ -145,6 +145,8 @@ import {
   resolveNoteLinks,
   noteLinkHref,
   toggleTaskMarker,
+  movedNoteId,
+  movedExternalHref,
   type TaskState,
   type TaskToggleEvent,
 } from './taskChrome.js';
@@ -193,7 +195,7 @@ import {
 } from './nodeMenu.js';
 import { openColourPalette, type ColourPaletteHandle } from './colourPalette.js';
 import { recentColours, rememberColour } from './colourRecent.js';
-import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction } from './task.js';
+import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction, taskProgressLabel } from './task.js';
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
@@ -377,6 +379,9 @@ export interface PillSizeOptions {
   thread?: boolean;
   /** `<r:x>` jump chips after the `#N` chips (0.2.34). */
   jumps?: { id: string; label: string }[];
+  movedTo?: string;
+  movedHref?: string;
+  progress?: string;
   /** Measure the caption at 600: an open or pending task (K4, 0.2.38). */
   semibold?: boolean;
   /**
@@ -1220,7 +1225,7 @@ export function mapNodeClassNames(opts: {
     tl ? `time-leaf kind-${tl}` : '',
     opts.collapsed ? 'collapsed' : '',
     opts.cue ? 'cue' : '',
-    opts.task === 'done' ? 'task-done' : opts.task === 'pending' ? 'task-pending' : opts.task ? 'task-open' : '',
+    opts.task === 'done' ? 'task-done' : opts.task === 'pending' ? 'task-pending' : opts.task === 'moved' ? 'task-moved' : opts.task ? 'task-open' : '',
     opts.bodyExpanded ? 'body-expanded' : '',
     opts.focused ? 'is-focused' : '',
     colour ? `has-colour colour-${colour}${opts.colorFill ? ` colour-fill${isSolidColour(colour) ? ' is-solid' : isHighlighter(colour) ? ' is-hl' : isAudroam(colour) ? ' is-au' : ''}` : ''}` : '',
@@ -1286,6 +1291,9 @@ export function pillSize(label: string, opts: PillSizeOptions = {}): PillSize {
     noteLinks: opts.noteLinks,
     thread: opts.thread,
     jumps: opts.jumps,
+    movedTo: opts.movedTo,
+    movedHref: opts.movedHref,
+    progress: opts.progress,
     semibold: opts.semibold,
     code: opts.code,
   });
@@ -1428,12 +1436,24 @@ function timeLeafPaintOpts(
  */
 function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false): MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } {
   const notes = resolveNoteLinks(n);
+  // Moved `[>N]`: the managing task draws first, as a `#N` pill.
+  const moved = n.task === 'moved' ? movedNoteId(n.movedTo) : null;
+  if (moved) {
+    const i = notes.indexOf(moved);
+    if (i >= 0) notes.splice(i, 1);
+    notes.unshift(moved);
+  }
   // A code caption is literal: links written in it stay text, not chips.
   if (!code) for (const l of captionLinks(n.title || '')) if (l.pnid && !notes.includes(l.pnid)) notes.push(l.pnid);
   const jumps = resolveJumps(n).map((id) => ({ id, label: jumpChipLabel(doc, id) }));
   // `<r:REGION:N>` chips: the click goes through setFocus → revealScoped.
   if (!code) for (const id of captionRegionRefs(n.title || '')) jumps.push({ id, label: jumpChipLabel(null, id) });
   const out: MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } = { thread: !!resolveThread(n), noteLinks: notes, jumps };
+  if (moved) out.movedTo = moved;
+  const ext = n.task === 'moved' ? movedExternalHref(n.movedTo) : null;
+  if (ext) out.movedHref = n.movedTo!;
+  const progress = taskProgressLabel(n);
+  if (progress) out.progress = progress;
   if (n.tags && doc && !timeLeafKind(n)) out.pinBox = nodePinBox(n, doc);
   if (n.img && !timeLeafKind(n)) {
     const a = doc?.assets?.find((e) => e.key === n.img);
@@ -1475,9 +1495,11 @@ export function isTaskEmphasis(state: TaskState | null | undefined): boolean {
 }
 
 function taskGlyphSvg(state: TaskState, x: number, y: number): string {
-  const stroke = state === 'open' ? '#8b9bab' : '#C9A227';
+  const stroke = state === 'open' || state === 'moved' ? '#8b9bab' : '#C9A227';
   const mark =
-    state === 'done'
+    state === 'moved'
+      ? `<path class="map-task-mark" d="M-3 3 L3 -3 M-0.5 -3 H3 V0.5" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`
+      : state === 'done'
       ? `<path class="map-task-mark" d="M-4 0.5 l2.5 2.5 L4 -3" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>`
       : state === 'pending'
         ? `<path class="map-task-mark" d="M-4 0 H4" fill="none" stroke="${stroke}" stroke-width="1.75" stroke-linecap="round"/>`
@@ -6416,6 +6438,8 @@ export function createMapView(
     if (to) n.task = to;
     else delete n.task;
     const parsed = parseLeadingTask(n.title);
+    if (to === 'moved' && parsed?.movedTo) n.movedTo = parsed.movedTo;
+    else delete n.movedTo;
     if (parsed) n.title = parsed.label;
   }
 
@@ -7186,9 +7210,21 @@ export function createMapView(
                 // The anchor makes it focusable (Enter / Space); the click never follows the hash.
                 return ok ? `<a href="#id:${esc(piece.id)}">${g}</a>` : g;
               }
+              if (piece.kind === 'progress') {
+                return `<text class="map-task-progress" x="${at}" y="${textCentreY + 4}" text-anchor="start">${esc(piece.label)}</text>`;
+              }
+              if (piece.kind === 'moved-external') {
+                const href = movedExternalHref(piece.id);
+                const g = `<g class="map-moved-link map-moved-external" data-moved-to="${esc(piece.id)}" transform="translate(${at} ${textCentreY})" cursor="pointer">
+            <title>${esc(piece.id)}</title>
+            <rect x="0" y="-11" width="${piece.w}" height="20" fill="transparent"/>
+            <text class="map-note-link" text-anchor="start" y="4">${esc(piece.label)}</text>
+          </g>`;
+                return href ? `<a href="${esc(href)}" target="_blank" rel="noopener noreferrer">${g}</a>` : g;
+              }
               const pieceIndex = noteIndex++;
               const href = noteLinkHref(notePattern, piece.id);
-              const chip = `<g class="map-note-link-hit" data-note-link="${esc(piece.id)}" data-note-index="${pieceIndex}" transform="translate(${at} ${textCentreY})" cursor="pointer">
+              const chip = `<g class="map-note-link-hit${piece.moved ? ' map-moved-link' : ''}" data-note-link="${esc(piece.id)}"${piece.moved ? ` data-moved-to="${esc(piece.id)}"` : ''} data-note-index="${pieceIndex}" transform="translate(${at} ${textCentreY})" cursor="pointer">
             <title>${href ? esc(href) : `Note ${esc(piece.id)}`}</title>
             <rect x="0" y="-11" width="${piece.w}" height="20" fill="transparent"/>
             <text class="map-note-link" text-anchor="start" y="4">${esc(piece.label)}</text>
@@ -7200,7 +7236,7 @@ export function createMapView(
             })
             .join('');
           return `<g class="${cls}" id="${esc(mapNodeDomId(domPrefix, key))}" data-id="${esc(toRef(key))}" data-sid="${esc(key)}" data-text-w="${textW}"
-      role="treeitem" aria-selected="${focused ? 'true' : 'false'}" aria-current="${focused ? 'true' : 'false'}" aria-label="${esc(timeLeaf ? timeLeafAriaLabel(timeLeaf, label) : label)}${colourName ? `, ${colourLabel(colourName, paletteName).toLowerCase()}` : ''}${task != null ? (task === 'done' ? ', task done' : task === 'pending' ? ', task pending' : ', task open') : ''}${foldable ? (col ? `, collapsed, ${foldCountLabel(hiddenCount)}` : ', expanded') : ''}${showMore ? ', more text available' : ''}${showLess ? ', showing full body' : ''}"
+      role="treeitem" aria-selected="${focused ? 'true' : 'false'}" aria-current="${focused ? 'true' : 'false'}" aria-label="${esc(timeLeaf ? timeLeafAriaLabel(timeLeaf, label) : label)}${colourName ? `, ${colourLabel(colourName, paletteName).toLowerCase()}` : ''}${task != null ? (task === 'done' ? ', task done' : task === 'pending' ? ', task pending' : task === 'moved' ? ', task moved' : ', task open') : ''}${foldable ? (col ? `, collapsed, ${foldCountLabel(hiddenCount)}` : ', expanded') : ''}${showMore ? ', more text available' : ''}${showLess ? ', showing full body' : ''}"
       ${foldable ? `aria-expanded="${col ? 'false' : 'true'}" aria-haspopup="menu"` : ''}${levelMenu && levelMenu.id === key ? ' data-level-open="true"' : ''}>
       <title>${esc(tip)}</title>
       ${colourName ? `<rect class="map-colour-ring" x="${x - 4}" y="${y - 4}" width="${boxW + 8}" height="${h + 8}" rx="22" ry="22"/>` : ''}<rect class="map-pill" x="${x}" y="${y}" width="${boxW}" height="${h}" rx="18" ry="18"/>
