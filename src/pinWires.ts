@@ -385,10 +385,11 @@ type Facing = 'r' | 'l';
  * Auto across one open gap is one line when the pins are within a lane, or one
  * square step in that gap when they are not. A grid pin on the next board takes
  * that same step, then runs along its row into the pin. A contact that faces
- * away turns around its own cell. route top or bottom sends the meeting run
- * over or under the boards in between. A hint moves only the pin it names. Up
- * or down on an east or west pin that already faces its partner is one lane
- * along that edge.
+ * away exits cleanly outside its own edge and routes around the pill. A north or south pin steps just clear of that
+ * edge, then uses the same gap. route top or bottom sends the meeting run over
+ * or under the boards in between. A hint moves only the pin it names. Up or
+ * down on an east or west pin that already faces its partner is one lane along
+ * that edge. A side hint that goes round its board takes the shorter edge.
  */
 
 
@@ -454,9 +455,17 @@ interface EndPlan {
  * a pin that faces away from its partner, go over or under that board. Up or down
  * on an east or west pin that already faces its partner is one lane along that edge.
  * A side hint toward the gap leaves straight out when nothing is in the way; any
- * other side hint leaves that way and goes round its board.
+ * other side hint leaves that way and goes round its board, by the edge that
+ * is closer to both pins. Which half of the board the pin sits in does not decide.
  */
-function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wire: PinWire): EndPlan {
+function nearerEdge(p: WirePort, otherY: number): BypassSide {
+  const top = p.pill.y - STUB;
+  const bottom = p.pill.y + p.pill.h + STUB;
+  const cost = (y: number) => Math.abs(p.y - y) + Math.abs(otherY - y);
+  return cost(top) <= cost(bottom) ? 'top' : 'bottom';
+}
+
+function endPlan(p: WirePort, other: WirePort, facing: Facing, route: BypassSide | undefined, wire: PinWire): EndPlan {
   const hint = wire.exits?.[p.anchor];
   if (!hint) return route ? { route } : {};
   if (hint === 'up' || hint === 'down') {
@@ -466,8 +475,7 @@ function endPlan(p: WirePort, facing: Facing, route: BypassSide | undefined, wir
   }
   const side: Facing = hint === 'right' ? 'r' : 'l';
   if (side === facing && facesChannel(p, facing)) return {};
-  const round = wire.route ?? (p.y < p.pill.y + p.pill.h / 2 ? 'top' : 'bottom');
-  return { route: round, leave: side };
+  return { route: wire.route ?? nearerEdge(p, other.y), leave: side };
 }
 
 const columnFaceA = (s: Segment): Facing => (s.back ? 'l' : 'r');
@@ -522,32 +530,19 @@ function crossesRows(p: WirePort, kind: Exit): boolean {
 }
 
 /**
- * An east or west pin whose contact faces away from its partner goes around that pin's
- * own cell, then leaves toward the gap at the hook's height.
- */
-function aroundOwnPin(p: WirePort, facing: Facing, outX: number, start: Pt): Pt[] {
-  const cell = p.cell;
-  const below = cell.y + cell.h + STUB;
-  const above = cell.y - STUB;
-  const y = Math.abs(below - start.y) <= Math.abs(above - start.y) ? below : above;
-  if (Math.abs(y - start.y) < 0.5) return [start, { x: outX, y: start.y }];
-  const outerX = p.side === 'e' ? cell.x + cell.w : cell.x;
-  const innerX = p.side === 'e' ? cell.x : cell.x + cell.w;
-  return [start, { x: outerX, y: start.y }, { x: outerX, y }, { x: innerX, y }, { x: outX, y }];
-}
-
-/**
  * An east or west pin leaves on the side the wire is going. When that side is its own
- * port, it steps straight out. When the route sends it the other way, it goes round
- * the pill's own edge.
+ * port, it steps straight out. When the route sends it the other way, it exits cleanly
+ * outward past its pin cell and pill edge, then goes around the top or bottom.
  */
-function edgeLead(p: WirePort, facing: Facing, kind: Exit, out: number, top: number, bottom: number, outX: number, start: Pt): Pt[] {
+function edgeLead(p: WirePort, facing: Facing, kind: Exit, out: number, top: number, bottom: number, start: Pt): Pt[] {
   const portSide: Facing = p.side === 'e' ? 'r' : 'l';
   const y = kind === 'up' ? top : bottom;
   const sideX = facing === 'r' ? p.pill.x + p.pill.w + out : p.pill.x - out;
-  if (portSide === facing) return [start, { x: sideX, y: p.y }, { x: sideX, y }, { x: outX, y }];
-  const margin = portSide === 'r' ? p.pill.x + p.pill.w - 1 : p.pill.x + 1;
-  return [start, { x: margin, y: p.y }, { x: margin, y }, { x: sideX, y }, { x: outX, y }];
+  if (portSide === facing) return [start, { x: sideX, y: p.y }, { x: sideX, y }];
+  const portOut = portSide === 'r'
+    ? Math.max(p.pill.x + p.pill.w, p.cell.x + p.cell.w) + out
+    : Math.min(p.pill.x, p.cell.x) - out;
+  return [start, { x: portOut, y: p.y }, { x: portOut, y }, { x: sideX, y }];
 }
 
 /**
@@ -560,7 +555,7 @@ function riseClear(p: WirePort, facing: Facing, lane: number, top: number, outX:
   const out = STUB + lane * LANE;
   const sideX = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
   const along = Math.min(y, p.grid.y);
-  return [{ x, y }, { x, y: along }, { x: sideX, y: along }, { x: sideX, y: top }, { x: outX, y: top }];
+  return [{ x, y }, { x, y: along }, { x: sideX, y: along }, { x: sideX, y: top }];
 }
 
 /**
@@ -588,7 +583,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     const out = STUB + lane * LANE;
     const portSide: Facing = p.side === 'e' ? 'r' : 'l';
     const leaveX = leave === 'r' ? pill.x + pill.w + out : pill.x - out;
-    if (leave === portSide) return [start, { x: leaveX, y: p.y }, { x: leaveX, y }, { x: outX, y }];
+    if (leave === portSide) return leave === facing ? [start, { x: leaveX, y: p.y }, { x: leaveX, y }] : [start, { x: leaveX, y: p.y }, { x: leaveX, y }, { x: outX, y }];
     // Come back one lane further out. A there-and-back on one line is drawn straight,
     // so the named side would disappear.
     const past = kind === 'down' ? y + LANE : y - LANE;
@@ -600,18 +595,19 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     const edgeX = leave === 'r' ? p.cell.x + p.cell.w : p.cell.x;
     const out = STUB + lane * LANE;
     const gx = onOuterColumn(p, leave) ? (leave === 'r' ? pill.x + pill.w + out : pill.x - out) : edgeX + (leave === 'r' ? 1 : -1) * (PIN_GAP / 2);
-    return [{ x: edgeX, y: cy }, { x: gx, y: cy }, { x: gx, y }, { x: outX, y }];
+    const pastOut = facing === 'r' ? gx >= outX - 0.5 : gx <= outX + 0.5;
+    return pastOut ? [{ x: edgeX, y: cy }, { x: gx, y: cy }, { x: gx, y }] : [{ x: edgeX, y: cy }, { x: gx, y: cy }, { x: gx, y }, { x: outX, y }];
   }
   if (route && p.side !== 'grid' && kind) {
     const y = kind === 'up' ? top : bottom;
     const own = (kind === 'up' && p.side === 'n') || (kind === 'down' && p.side === 's');
     if (own) return p.side === 'n' ? riseClear(p, facing, lane, y, outX, start.x, start.y) : [start, { x: p.x, y }, { x: outX, y }];
     const out = STUB + lane * LANE;
-    if (p.side === 'e' || p.side === 'w') return edgeLead(p, facing, kind, out, top, bottom, outX, start);
+    if (p.side === 'e' || p.side === 'w') return edgeLead(p, facing, kind, out, top, bottom, start);
     const near = p.side === 'n' ? pill.y - out : pill.y + pill.h + out;
     const side = facing === 'r' ? pill.x + pill.w + out : pill.x - out;
-    if (p.side === 'n' && start.y > pill.y + 6) return [start, { x: side, y: start.y }, { x: side, y }, { x: outX, y }];
-    return [start, { x: p.x, y: near }, { x: side, y: near }, { x: side, y }, { x: outX, y }];
+    if (p.side === 'n' && start.y > pill.y + 6) return [start, { x: side, y: start.y }, { x: side, y }];
+    return [start, { x: p.x, y: near }, { x: side, y: near }, { x: side, y }];
   }
   if (p.side === 'grid') {
     const cy = p.cell.y + p.cell.h / 2;
@@ -630,7 +626,7 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
       const pts: Pt[] = [{ x: cx, y: startY }, { x: cx, y: gy }];
       if (outside) pts.push({ x: gridSide, y: gy });
       pts.push({ x: vx, y: gy });
-      if (cutsCaption) pts.push({ x: vx, y: p.grid.y }, { x: pillSide, y: p.grid.y }, { x: pillSide, y }, { x: outX, y });
+      if (cutsCaption) pts.push({ x: vx, y: p.grid.y }, { x: pillSide, y: p.grid.y }, { x: pillSide, y });
       else pts.push({ x: vx, y }, { x: outX, y });
       return pts;
     }
@@ -653,13 +649,13 @@ function lead(p: WirePort, facing: Facing, lane: number, route?: BypassSide, vx?
     return [{ x: cx, y: p.cell.y }, { x: cx, y: gy }, { x: outX, y: gy }];
   }
   if (kind === 'up' && p.side === 'n') return riseClear(p, facing, lane, top, outX, start.x, start.y);
-  if (kind === 'up' && ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
-    return edgeLead(p, facing, kind, STUB + lane * LANE, top, bottom, outX, start);
+  if ((kind === 'up' || kind === 'down') && ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r'))) {
+    return edgeLead(p, facing, kind, STUB + lane * LANE, top, bottom, start);
   }
   if (kind === 'down') return [start, { x: p.x, y: bottom }, { x: outX, y: bottom }];
   if ((p.side === 'e' && facing === 'l') || (p.side === 'w' && facing === 'r')) {
-    const laned = facing === 'r' ? pill.x + pill.w + STUB + lane * LANE : pill.x - STUB - lane * LANE;
-    return aroundOwnPin(p, facing, laned, start);
+    const side: Exit = p.y <= pill.y + pill.h / 2 ? 'up' : 'down';
+    return edgeLead(p, facing, side, STUB + lane * LANE, top, bottom, start);
   }
   return [start, { x: outX, y: p.y }];
 }
@@ -713,6 +709,82 @@ function clearHandles(points: readonly Pt[], handles: readonly Pt[]): Pt[] {
 }
 
 const fmt = (n: number) => String(Math.round(n * 10) / 10);
+
+const LOOP_EPS = 0.05;
+
+function loopCross(a: Pt, b: Pt, c: Pt): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+function loopSpan(a: number, b: number, p: number): boolean {
+  return p >= Math.min(a, b) - LOOP_EPS && p <= Math.max(a, b) + LOOP_EPS;
+}
+
+/** How far two collinear segments overlap. A shared endpoint alone is 0. */
+function loopOverlap(a: Pt, b: Pt, c: Pt, d: Pt): number {
+  const useX = Math.abs(b.x - a.x) >= Math.abs(b.y - a.y);
+  const p0 = useX ? a.x : a.y;
+  const p1 = useX ? b.x : b.y;
+  const q0 = useX ? c.x : c.y;
+  const q1 = useX ? d.x : d.y;
+  return Math.min(Math.max(p0, p1), Math.max(q0, q1)) - Math.max(Math.min(p0, p1), Math.min(q0, q1));
+}
+
+/**
+ * Where a wire runs back over itself. Consecutive corners may meet. Any other
+ * crossing, touch, or stretch that lies on an earlier stretch is a loop.
+ * Returns a short description, or null when the stroke does not meet itself.
+ */
+export function wireSelfLoop(points: readonly Pt[]): string | null {
+  const pts: Pt[] = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last.x - p.x) <= LOOP_EPS && Math.abs(last.y - p.y) <= LOOP_EPS) continue;
+    pts.push(p);
+  }
+  const seg = (i: number) => [pts[i]!, pts[i + 1]!] as const;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [a, b] = seg(i);
+    for (let j = i + 1; j < pts.length - 1; j++) {
+      const [c, d] = seg(j);
+      const ab = loopCross(a, b, c);
+      const ab2 = loopCross(a, b, d);
+      const cd = loopCross(c, d, a);
+      const cd2 = loopCross(c, d, b);
+      const collinear = Math.abs(ab) <= LOOP_EPS && Math.abs(ab2) <= LOOP_EPS && Math.abs(cd) <= LOOP_EPS && Math.abs(cd2) <= LOOP_EPS;
+      if (collinear) {
+        if (loopOverlap(a, b, c, d) > LOOP_EPS) {
+          return 'segments ' + i + ' and ' + j + ' run along the same line (' + fmt(a.x) + ',' + fmt(a.y) + '–' + fmt(b.x) + ',' + fmt(b.y) + ' and ' + fmt(c.x) + ',' + fmt(c.y) + '–' + fmt(d.x) + ',' + fmt(d.y) + ')';
+        }
+        continue;
+      }
+      if (j === i + 1) continue;
+      const proper = ab * ab2 < 0 && cd * cd2 < 0;
+      const touch = (Math.abs(ab) <= LOOP_EPS && loopSpan(a.x, b.x, c.x) && loopSpan(a.y, b.y, c.y))
+        || (Math.abs(ab2) <= LOOP_EPS && loopSpan(a.x, b.x, d.x) && loopSpan(a.y, b.y, d.y))
+        || (Math.abs(cd) <= LOOP_EPS && loopSpan(c.x, d.x, a.x) && loopSpan(c.y, d.y, a.y))
+        || (Math.abs(cd2) <= LOOP_EPS && loopSpan(c.x, d.x, b.x) && loopSpan(c.y, d.y, b.y));
+      if (proper || touch) {
+        return 'segments ' + i + ' and ' + j + ' cross (' + fmt(a.x) + ',' + fmt(a.y) + '–' + fmt(b.x) + ',' + fmt(b.y) + ' and ' + fmt(c.x) + ',' + fmt(c.y) + '–' + fmt(d.x) + ',' + fmt(d.y) + ')';
+      }
+    }
+  }
+  return null;
+}
+
+/** Drop points that sit on the straight line between their neighbours, so a label uses the run that is drawn. */
+function straightRun(points: readonly Pt[]): Pt[] {
+  const pts: Pt[] = [];
+  for (const p of points) {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last.x - p.x) < 0.01 && Math.abs(last.y - p.y) < 0.01) continue;
+    const prev = pts[pts.length - 2];
+    const straight = prev && last && ((Math.abs(prev.x - last.x) < 0.01 && Math.abs(last.x - p.x) < 0.01) || (Math.abs(prev.y - last.y) < 0.01 && Math.abs(last.y - p.y) < 0.01));
+    if (straight) pts[pts.length - 1] = p;
+    else pts.push(p);
+  }
+  return pts;
+}
 
 /** A polyline with every corner rounded by up to CORNER. */
 export function roundedPath(points: readonly Pt[]): string {
@@ -1003,7 +1075,7 @@ export function pinWiresSvg(wires: readonly PinWire[], ports: ReadonlyMap<string
     if (!text) return;
     const w = Math.ceil(text.length * LABEL_CHAR_W) + 10;
     const others = lines.filter((l) => l.wire !== wire && (wire.net === null || l.wire.net !== wire.net));
-    const spot = labelSpot(points, w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))], others);
+    const spot = labelSpot(straightRun(points), w, [...placed, ...pills, ...handles.map((h) => ({ x: h.x - 170, y: h.y - 2, w: 340, h: 4 }))], others);
     if (!spot || (spot.crossed && wire.net && labelled.has(wire.net))) return;
     if (wire.net) labelled.add(wire.net);
     placed.push({ x: spot.x - w / 2, y: spot.y - LABEL_H / 2, w, h: LABEL_H });
@@ -1048,7 +1120,7 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
 
   const plans = segments.map((s) => {
     const [ra, rb] = endRoutes(s);
-    return [endPlan(s.a, faceA(s), ra, s.wire), endPlan(s.b, faceB(s), rb, s.wire)] as const;
+    return [endPlan(s.a, s.b, faceA(s), ra, s.wire), endPlan(s.b, s.a, faceB(s), rb, s.wire)] as const;
   });
   const ends = segments.flatMap((s, i) => [
     { i, side: 'a' as const, port: s.a, facing: faceA(s), route: plans[i]![0].route, leave: plans[i]![0].leave },
@@ -1126,6 +1198,34 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     for (const g of new Set(gaps)) laneIn.set(g, [...(laneIn.get(g) ?? []), i]);
   });
   for (const [g, list] of laneIn) list.sort((p, q) => channelOrder(segments, leads, sideOf, g, p, q));
+  // A clear gap elbows just outside the board the wires leave, one rung per wire,
+  // the higher pin first. A lead that already crosses its own board keeps its outlet
+  // where that lead ends, so the rung does not straighten through the board.
+  const sideExit = (p: WirePort, facing: Facing) => exitOf(p, facing) === null || p.side === 'n' || p.side === 's';
+  const openSpan = (s: Segment, i: number) => {
+    const ya = leads[i]!.a.at(-1)!.y;
+    const yb = leads[i]!.b.at(-1)!.y;
+    const gapOpen = s.b.pill.x >= s.a.pill.x + s.a.pill.w + 4;
+    const y0 = Math.min(ya, yb);
+    const y1 = Math.max(ya, yb);
+    const blocked = pills.some((p) => {
+      if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
+      const inGap = p.x + p.w > s.a.pill.x + s.a.pill.w + 1 && p.x < s.b.pill.x - 1;
+      return inGap && p.y < y1 + 1 && p.y + p.h > y0 - 1;
+    });
+    return gapOpen && !blocked && !s.wire.route && !plans[i]![0].route && !plans[i]![1].route
+      && sideExit(s.a, faceA(s)) && sideExit(s.b, faceB(s));
+  };
+  const edgeLane = (g: number, i: number) => {
+    const list = laneIn.get(g) ?? [i];
+    const order = [...list].sort((p, q) => leads[p]!.a.at(-1)!.y - leads[q]!.a.at(-1)!.y || p - q);
+    const idx = Math.max(0, order.indexOf(i));
+    if (g < 0) return (lefts[0] ?? 0) - LEFT_CHANNEL - idx * LANE;
+    const openL = rightEdge(g) + STUB;
+    const next = lefts[g + 1];
+    const openR = next === undefined ? openL + idx * LANE : next - STUB;
+    return Math.min(openR, openL + idx * LANE);
+  };
   const channelX = (g: number, i: number) => {
     const list = laneIn.get(g)!;
     return gapCentre(g) + (list.indexOf(i) - (list.length - 1) / 2) * LANE;
@@ -1186,27 +1286,14 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
       const y = nearestPass(side, from.y, to.y, blocked, 0);
       points.push({ x: from.x, y }, { x: to.x, y }, to);
     };
-    const gapOpen = s.b.pill.x >= s.a.pill.x + s.a.pill.w + 4;
-    // North and south still leave over or under. A side pin stays in the open
-    // gap when that row is clear, including one that turns back around its own
-    // cell. A board that only sits in another row does not pull the wire off its row.
-    const sideExit = (p: WirePort, facing: Facing) => exitOf(p, facing) === null;
     const facesPartner = (p: WirePort, facing: Facing) =>
       (p.side === 'e' && facing === 'r') || (p.side === 'w' && facing === 'l') || p.side === 'grid';
-    const y0 = Math.min(ya, yb);
-    const y1 = Math.max(ya, yb);
-    const gapClear = !pills.some((p) => {
-      if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
-      const xIn = p.x + p.w > s.a.pill.x + s.a.pill.w + 1 && p.x < s.b.pill.x - 1;
-      return xIn && p.y < y1 + 1 && p.y + p.h > y0 - 1;
-    });
     // A pin that faces away still crosses a clear row in that open gap. Its own
     // lead has already turned around the cell. The straight shortcut stays only
     // for two pins that already face each other, so that shortcut does not cut
     // back across the board.
     const toward = facesPartner(s.a, faceA(s)) && facesPartner(s.b, faceB(s));
-    const plainSpan = gapOpen && gapClear && !s.wire.route && !plans[i]![0].route && !plans[i]![1].route
-      && sideExit(s.a, faceA(s)) && sideExit(s.b, faceB(s));
+    const plainSpan = openSpan(s, i);
     const foreign = (a: Pt, b: Pt) => pills.some((p) => {
       if (samePill(p, s.a.pill) || samePill(p, s.b.pill)) return false;
       const x0 = Math.min(a.x, b.x);
@@ -1230,11 +1317,22 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
         points.push(...[...lb].reverse());
       } else {
         // The wire that starts higher elbows first, so the one below it does not run through that corner.
-        const order = [...list].sort((p, q) => leads[p]!.a.at(-1)!.y - leads[q]!.a.at(-1)!.y || p - q);
-        const idx = Math.max(0, order.indexOf(i));
-        const openL = s.a.pill.x + s.a.pill.w + STUB;
-        const openR = s.b.pill.x - STUB;
-        const x = Math.min(openR, openL + idx * LANE);
+        // A lead that crosses its own board meets the run at that lead's outlet. A rung
+        // further back would draw one straight line through the board and hide the outlet.
+        const crossesPill = (port: WirePort, lead: Pt[]) => {
+          const pill = port.pill;
+          for (let k = 1; k < lead.length; k++) {
+            const a = lead[k - 1]!;
+            const b = lead[k]!;
+            if (Math.abs(a.y - b.y) > 0.5) continue;
+            if (Math.max(a.x, b.x) > pill.x + 1 && Math.min(a.x, b.x) < pill.x + pill.w - 1) return true;
+          }
+          return false;
+        };
+        const endA = points[points.length - 1]!;
+        const dest = lb.at(-1)!;
+        const rawX = crossesPill(s.b, lb) ? dest.x : edgeLane(ga, i);
+        const x = faceA(s) === 'r' ? Math.max(rawX, endA.x) : Math.min(rawX, endA.x);
         // Keep the parallel runs a lane apart when the pins would land them on top of each other.
         const byDest = [...list].sort((p, q) => leads[p]!.b.at(-1)!.y - leads[q]!.b.at(-1)!.y || p - q);
         let prev = -Infinity;
@@ -1246,12 +1344,13 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
           prev = y;
         }
         const track = tracks.get(i)!;
-        const endA = points[points.length - 1]!;
         if (Math.abs(endA.x - x) > 0.5 || Math.abs(endA.y - ya) > 0.5) points.push({ x, y: ya });
-        points.push({ x, y: track });
-        const dest = lb.at(-1)!;
-        if (Math.abs(dest.x - x) > 0.5) points.push({ x: dest.x, y: track });
-        if (Math.abs(dest.y - track) > 0.5) points.push({ x: dest.x, y: dest.y });
+        if (Math.abs(dest.x - x) > 0.5) {
+          points.push({ x, y: track }, { x: dest.x, y: track });
+          if (Math.abs(dest.y - track) > 0.5) points.push({ x: dest.x, y: dest.y });
+        } else {
+          points.push({ x: dest.x, y: dest.y });
+        }
         points.push(...[...lb].reverse());
       }
     } else if (Math.abs(x1 - x2) < 0.5) {

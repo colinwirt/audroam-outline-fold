@@ -16,7 +16,7 @@ import { pinColours, pinWires, wireStroke } from './pinWires.js';
  * A range expands to single pins in source order. An item with no role uses each
  * pin's name as its role. Pin names take letters, digits, `_` and `-`: the dot
  * joins a pin to its owner's anchor (`3bus1.p1`). A lone `-` is a blank cell in a
- * grid.
+ * grid. `-@e` (also n, s, w, and the corners) is an empty square on that edge.
  *
  * An edge places a pin on a side of a box and is ignored in a grid. A cell names a
  * grid slot, columns as letters (A, B, … Z, AA …) and rows as numbers from 1, as a
@@ -39,7 +39,7 @@ export interface PinSpec {
   cellStep?: number;
   /** Index of the item the pin came from. */
   item: number;
-  /** A `-` placeholder that takes a grid cell and is not a pin. */
+  /** A `-` placeholder. In a grid it takes a cell. With an edge it is an empty square. It is not a pin. */
   blank?: true;
 }
 
@@ -123,6 +123,7 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
     }
     let edge: PinEdge | undefined;
     let cell: GridCell | undefined;
+    let placeOk = true;
     const at = text.lastIndexOf('@');
     if (at >= 0) {
       const e = text.slice(at + 1).trim().toLowerCase();
@@ -130,7 +131,10 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
       if (EDGES.has(e)) edge = e as PinEdge;
       else {
         cell = parseCellAddress(e) ?? undefined;
-        if (!cell) diagnostics.push(warn('bad-edge', `"@${e}" is not an edge (n, e, s, w, ne, nw, se, sw) or a cell like A2`));
+        if (!cell) {
+          placeOk = false;
+          diagnostics.push(warn('bad-edge', `"@${e}" is not an edge (n, e, s, w, ne, nw, se, sw) or a cell like A2`));
+        }
       }
     }
     let role: string | undefined;
@@ -140,8 +144,9 @@ export function parsePinout(body: string): { model: PinoutModel; diagnostics: Ta
       text = text.slice(eq + 1).trim();
       if (!role) diagnostics.push(warn('empty-role', `item ${item + 1} has "=" with no role`));
     }
-    if (text === '-' && !role && !edge) {
-      pins.push({ name: '-', role: '', item, blank: true, ...(cell ? { cell } : {}) });
+    if (text === '-' && !role) {
+      if (!placeOk) return;
+      pins.push({ name: '-', role: '', item, blank: true, ...(edge ? { edge } : {}), ...(cell ? { cell } : {}) });
       return;
     }
     const names: string[] = [];
@@ -317,6 +322,8 @@ export interface PinBoxLayout {
 }
 
 export const PIN_CELL_H = 16;
+/** An unconnected edge mark (`-@e`) is a square, smaller than a named pin. */
+const NC_SQUARE = 10;
 export const PIN_GAP = 4;
 const PIN_CHAR_W = 6.4;
 const PIN_CELL_PAD = 8;
@@ -385,17 +392,19 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
     else diagnostics.push(warn('bad-rot', `rot "${rot}" is not 0, 90, 180 or 270`));
   }
   const sides: Record<PinSide, { pin: PinSpec; rank: number; order: number }[]> = { n: [], e: [], s: [], w: [] };
-  model.pins.filter((pin) => !pin.blank).forEach((pin, order) => {
-    const placed = sideAndOrder(pin, opts.pins?.[pin.name]?.type);
+  model.pins.forEach((pin, order) => {
+    if (pin.blank && !pin.edge) return;
+    const placed = sideAndOrder(pin, pin.blank ? undefined : opts.pins?.[pin.name]?.type);
     let side = placed.side;
     for (let i = 0; i < turns; i++) side = ROTATE[side];
     sides[side].push({ pin, rank: placed.rank, order });
   });
   for (const list of Object.values(sides)) list.sort((a, b) => a.rank - b.rank || a.order - b.order);
 
+  const seatW = (pin: PinSpec) => (pin.blank ? NC_SQUARE : widthOf(pin.name));
   const rowW = (list: { pin: PinSpec }[]) =>
-    list.reduce((sum, p) => sum + widthOf(p.pin.name), 0) + Math.max(0, list.length - 1) * PIN_GAP;
-  const colW = (list: { pin: PinSpec }[]) => list.reduce((max, p) => Math.max(max, widthOf(p.pin.name)), 0);
+    list.reduce((sum, p) => sum + seatW(p.pin), 0) + Math.max(0, list.length - 1) * PIN_GAP;
+  const colW = (list: { pin: PinSpec }[]) => list.reduce((max, p) => Math.max(max, seatW(p.pin)), 0);
   const colH = (list: unknown[]) => list.length * PIN_CELL_H + Math.max(0, list.length - 1) * PIN_GAP;
 
   const half = PIN_CELL_H / 2;
@@ -410,6 +419,8 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   const bodyH = Math.max(BODY_MIN_H, colH(sides.w) + 2 * PIN_GAP + 2 * half, colH(sides.e) + 2 * PIN_GAP + 2 * half);
   const body = { x: insetL, y: insetT, w: bodyW, h: bodyH };
   const pins: PlacedPin[] = [];
+  const blanks: BlankCell[] = [];
+  const putBlank = (x: number, y: number) => blanks.push({ x, y, w: NC_SQUARE, h: NC_SQUARE });
   const put = (pin: PinSpec, side: PinSide, x: number, y: number, w: number) => {
     const port =
       side === 'n' ? { x: x + w / 2, y } : side === 's' ? { x: x + w / 2, y: y + PIN_CELL_H } : side === 'w' ? { x, y: y + half } : { x: x + w, y: y + half };
@@ -419,23 +430,25 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
     let x = body.x + (bodyW - rowW(sides[side])) / 2;
     const y = side === 'n' ? body.y - half : body.y + bodyH - half;
     for (const { pin } of sides[side]) {
-      const w = widthOf(pin.name);
-      put(pin, side, x, y, w);
+      const w = seatW(pin);
+      if (pin.blank) putBlank(x, (side === 'n' ? body.y : body.y + bodyH) - NC_SQUARE / 2);
+      else put(pin, side, x, y, w);
       x += w + PIN_GAP;
     }
   }
   for (const side of ['w', 'e'] as const) {
     let y = body.y + (bodyH - colH(sides[side])) / 2;
     for (const { pin } of sides[side]) {
-      const w = widthOf(pin.name);
+      const w = seatW(pin);
       const x = side === 'w' ? body.x - w / 2 : body.x + bodyW - w / 2;
-      put(pin, side, x, y, w);
+      if (pin.blank) putBlank(x, y + (PIN_CELL_H - NC_SQUARE) / 2);
+      else put(pin, side, x, y, w);
       y += PIN_CELL_H + PIN_GAP;
     }
   }
   const order = new Map(model.pins.filter((p) => !p.blank).map((p, i) => [p.name, i]));
   pins.sort((a, b) => order.get(a.name)! - order.get(b.name)!);
-  return { mode: 'edge', w: insetL + bodyW + insetR, h: insetT + bodyH + insetB, body, pins, hidden: [], blanks: [], diagnostics, through: [] };
+  return { mode: 'edge', w: insetL + bodyW + insetR, h: insetT + bodyH + insetB, body, pins, hidden: [], blanks, diagnostics, through: [] };
 }
 
 /** Columns and rows of a `grid` value such as `2x8`, or null. */
@@ -465,6 +478,7 @@ function placeInGrid(pins: readonly PinSpec[], cols: number, rows: number): Grid
   const floating: number[] = [];
   const label = (p: PinSpec) => (p.blank ? '-' : p.name);
   pins.forEach((p, i) => {
+    if (p.blank && p.edge && !p.cell) return;
     if (!p.cell) {
       floating.push(i);
       return;

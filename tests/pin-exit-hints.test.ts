@@ -90,8 +90,11 @@ describe('exit hints on the Map', () => {
     expect(p[0]!.x).toBe(cell(0, 2).x);
     expect(p[1]!.x).toBeLessThan(S.x);
     expect(p[1]!.y).toBe(p[0]!.y);
-    const below = p.filter((q) => q.y > S.y + S.h);
-    expect(below.length).toBeGreaterThan(0);
+    // The pin is low on its board, and the other pin is at the top. The shorter
+    // way round is over the top. The wire stays outside the board.
+    const outside = p.filter((q) => q.y < S.y || q.y > S.y + S.h);
+    expect(outside.length).toBeGreaterThan(0);
+    expect(Math.min(...p.map((q) => q.y))).toBeLessThan(S.y);
     expect(p.slice(1, -1).some((q) => inside(q, S) && q.x > S.x + 1)).toBe(false);
   });
 

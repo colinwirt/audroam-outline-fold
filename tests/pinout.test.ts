@@ -230,6 +230,34 @@ describe('grid headers and blank cells', () => {
     expect(box.blanks).toHaveLength(2);
   });
 
+  it('`-@e` draws a small empty square on that edge and is not a pin', () => {
+    const parsed = parsePinout('a@e,-@e,b@e,-@n');
+    expect(parsed.diagnostics).toEqual([]);
+    expect(parsed.model.pins.filter((p) => p.blank).map((p) => p.edge)).toEqual(['e', 'n']);
+    const box = layoutPinBox(parsed.model);
+    expect(box.pins.map((p) => p.name)).toEqual(['a', 'b']);
+    expect(box.blanks).toHaveLength(2);
+    const east = box.blanks.find((b) => b.y > box.pins[0]!.y)!;
+    expect(east.w).toBe(east.h);
+    expect(east.w).toBeLessThan(box.pins[0]!.w);
+    expect(east.y).toBeGreaterThan(box.pins[0]!.y);
+    expect(east.y).toBeLessThan(box.pins[1]!.y);
+    expect(east.x + east.w / 2).toBeCloseTo(box.body.x + box.body.w);
+    const top = box.blanks.find((b) => b !== east)!;
+    expect(top.y + top.h / 2).toBeCloseTo(box.body.y);
+    const svg = pinBoxSvg(box, 0, 0);
+    expect(svg.match(/class="map-pin-blank"/g)).toHaveLength(2);
+    expect(svg).not.toContain('data-pin="-"');
+    const text = '- Header <p:a@w,-@e,b@s> <a:h1>\n';
+    const doc = parse(text);
+    expect(serialize(doc)).toBe(text);
+    expect([...pinAnchors(doc).keys()]).toEqual(['h1.a', 'h1.b']);
+    expect(tagSummaries(defaultTagRegistry, doc.nodes[0]!, doc).map((s) => s.text)).toEqual(['2 pins: a · b']);
+    const grid = layoutPinBox(parsePinout('p1,-@e,p2').model, { owner: { grid: '2x2' } });
+    expect(grid.blanks).toEqual([]);
+    expect(grid.pins.map((p) => p.name)).toEqual(['p1', 'p2']);
+  });
+
   it('edge mode leaves out `-` items and marks no pin 1', () => {
     const box = layoutPinBox(parsePinout('a@n,-,b@s').model);
     expect(box.mode).toBe('edge');

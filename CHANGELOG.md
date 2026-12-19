@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.49
+
+- Fix wire self-loops on laned edge leads and plain spans, route opposite-side edge pins cleanly outside their pin cell and pill without obscuring pin text, support `-@e` empty edge marks, and add wire self-loop and cell-clearance tests.
+
 ## 0.7.48 — 2026-12-19
 
 Moved tasks: `[>]`, `[>N]` and `[>url]` parse and round-trip (Audroam note URLs normalise to `[>N]`; external URLs stay as typed). Moved rows render muted with an arrow glyph and a pill to the managing task (`noteUri` template) or external link. `taskProgress` and `taskProgressLabel` count done and moved tasks as closed with a separate moved count, shown on parent rows in Outline, Text and Map.
