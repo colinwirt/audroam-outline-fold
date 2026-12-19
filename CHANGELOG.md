@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.48 — 2026-12-19
+
+Moved tasks: `[>]`, `[>N]` and `[>url]` parse and round-trip (Audroam note URLs normalise to `[>N]`; external URLs stay as typed). Moved rows render muted with an arrow glyph and a pill to the managing task (`noteUri` template) or external link. `taskProgress` and `taskProgressLabel` count done and moved tasks as closed with a separate moved count, shown on parent rows in Outline, Text and Map.
+
 ## 0.7.47 — 2026-12-19
 
 Wires that share a gap and change row elbow together at the board they leave, a lane apart. The long run stays parallel. When two pins would share a height, the runs stay a lane apart.
