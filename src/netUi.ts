@@ -1,7 +1,7 @@
 import type { OutlineFoldDoc } from './types.js';
 import { nodePinout, pinAnchors } from './pinout.js';
 import { readDataFields } from './dataBlock.js';
-import { throughPinAnchors, wireStroke } from './pinWires.js';
+import { readBuses, throughPinAnchors, wireStroke } from './pinWires.js';
 import {
   WIRE_PALETTE,
   addNet,
@@ -34,6 +34,8 @@ export interface NetUiHost {
   reveal?: (net: string, coverTop: number) => void;
   /** A pin or a wire was chosen. The map focuses the board that owns `anchor`. */
   focusAnchor?: (anchor: string) => void;
+  /** Called when the Wires toolbar button's visibility changes. */
+  onWiresVisibilityChange?: (visible: boolean) => void;
 }
 
 export interface NetUi {
@@ -48,8 +50,21 @@ export interface NetUi {
    * wire is selected. A following click of the same press is ignored.
    */
   pressPin(anchor: string, seat?: string | null): void;
+  hasCircuit(): boolean;
+  wiresVisible(): boolean;
+  setWiresVisible(on: boolean): void;
   readonly selected: string | null;
 }
+
+export function docHasCircuit(doc: OutlineFoldDoc): boolean {
+  if (pinAnchors(doc).size > 0) return true;
+  if (readNetRecords(doc).length > 0) return true;
+  if (readBuses(readDataFields(doc)).length > 0) return true;
+  return false;
+}
+
+const WIRES_TRACE_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="3.2" cy="4" r="1.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M4.9 4h4.3a1.5 1.5 0 0 1 1.5 1.5v5a1.5 1.5 0 0 0 1.5 1.5h.4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12.8" cy="12" r="1.7" fill="currentColor"/></svg>';
 
 const cloneTrailer = (t: OutlineFoldDoc['trailer']) => (t ? t.map((s) => ({ ...s })) : t);
 
@@ -646,6 +661,26 @@ export function attachNetUi(h: NetUiHost): NetUi {
     if (row) select(row.dataset.net ?? null);
   });
 
+  let userWiresVisible: boolean | null = null;
+  let lastToggleVisible: boolean | null = null;
+
+  const hasCircuit = (): boolean => docHasCircuit(h.getDoc());
+  const wiresVisible = (): boolean => (userWiresVisible !== null ? userWiresVisible : hasCircuit());
+
+  function syncToggleVisibility(): void {
+    if (!toggle) return;
+    const vis = wiresVisible();
+    toggle.hidden = !vis;
+    if (!vis && !panel.hidden) {
+      panel.hidden = true;
+      toggle.setAttribute('aria-pressed', 'false');
+    }
+    if (lastToggleVisible !== vis) {
+      lastToggleVisible = vis;
+      h.onWiresVisibilityChange?.(vis);
+    }
+  }
+
   function ensureToggle(): void {
     const barEl = host.ownerDocument.querySelector<HTMLElement>('#map-controls .of-map-controls, #map-controls, .of-map-controls');
     const parent = barEl ?? host;
@@ -653,11 +688,15 @@ export function attachNetUi(h: NetUiHost): NetUi {
     for (const extra of all.slice(1)) extra.remove();
     if (all.length) toggle = all[0]!;
     if (toggle) {
-      if (toggle.parentElement !== parent) parent.append(toggle);
+      if (toggle.parentElement !== parent && !toggle.closest('.map-overflow-menu')) parent.append(toggle);
+      syncToggleVisibility();
       return;
     }
-    toggle = el('button', 'of-wires-toggle', 'Wires');
+    toggle = el('button', 'of-wires-toggle');
     toggle.type = 'button';
+    toggle.innerHTML = WIRES_TRACE_SVG;
+    toggle.title = 'Wires';
+    toggle.setAttribute('aria-label', 'Wires');
     toggle.setAttribute('aria-pressed', panel.hidden ? 'false' : 'true');
     if (!barEl) toggle.style.cssText = 'position:absolute;top:8px;left:8px;z-index:6';
     toggle.addEventListener('click', () => {
@@ -666,6 +705,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
       renderPanel();
     });
     parent.append(toggle);
+    syncToggleVisibility();
   }
 
   let pinPressedAt = 0;
@@ -956,6 +996,13 @@ export function attachNetUi(h: NetUiHost): NetUi {
     select,
     openPin,
     pressPin,
+    hasCircuit,
+    wiresVisible,
+    setWiresVisible(on: boolean) {
+      userWiresVisible = !!on;
+      ensureToggle();
+      syncToggleVisibility();
+    },
     get selected() {
       return selected;
     },

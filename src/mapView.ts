@@ -204,7 +204,7 @@ import { type PackedCircuit } from './circuitPack.js';
 import { readDataFields } from './dataBlock.js';
 import { readNetRecords } from './netEdits.js';
 import { applyPinLabelContrast } from './pinContrast.js';
-import { attachNetUi, type NetUi } from './netUi.js';
+import { attachNetUi, docHasCircuit, type NetUi } from './netUi.js';
 import {
   TIME_LEAF_GAP_Y,
   TIME_LEAF_LETTER,
@@ -691,6 +691,8 @@ export interface MapKeyboardWire {
   panel?: HTMLElement | null;
   /** When focused (e.g. after clicking Map), digit/fold/arrow keys still apply. */
   modeButton?: HTMLElement | null;
+  /** Map toolbar container when mounted outside host; keeps shortcuts working after toolbar clicks. */
+  controls?: HTMLElement | null;
 }
 
 export interface MapRegionHandle {
@@ -707,12 +709,19 @@ export interface MapViewHandle {
   paint: () => void;
   ensurePositions: () => void;
   resetCam: () => void;
+  resetZoom: () => void;
+  onCam: (fn: (cam: { x: number; y: number; k: number }) => void) => () => void;
   zoomAt: (clientX: number, clientY: number, factor: number) => void;
   zoomBy: (factor: number) => void;
   panBy: (dx: number, dy: number) => void;
   fit: () => void;
   applyCam: () => void;
   cam: { x: number; y: number; k: number };
+  focusedColour: () => string | undefined;
+  hasCircuit: () => boolean;
+  wiresVisible: () => boolean;
+  setWiresVisible: (on: boolean) => void;
+  onWiresVisibleChange: (fn: (visible: boolean) => void) => () => void;
   bindGestures: () => void;
   unbindGestures: () => void;
   bindKeyboard: (wire?: MapKeyboardWire) => void;
@@ -2624,6 +2633,7 @@ export function mapKeyboardShouldHandle(opts: {
   activeElement: Node | null;
   host: { contains: (node: Node | null) => boolean };
   modeButton?: Node | null;
+  controls?: { contains: (node: Node | null) => boolean } | null;
   /** Ctrl/Meta/Alt held — leave to browser/app (copy, tab switch, …). */
   modifier?: boolean;
 }): boolean {
@@ -2634,6 +2644,9 @@ export function mapKeyboardShouldHandle(opts: {
   if (opts.target?.isContentEditable) return false;
   const ae = opts.activeElement;
   if (opts.modeButton && ae === opts.modeButton) return true;
+  if (opts.controls && (opts.controls.contains(ae) || (opts.target && opts.controls.contains(opts.target as unknown as Node)))) {
+    return true;
+  }
   if (mapHostOwnsFocus(opts.host, ae)) return true;
   if (opts.target && opts.host.contains(opts.target as unknown as Node)) {
     return true;
@@ -3628,6 +3641,9 @@ export function createMapView(
     at?: 'handle' | 'pill-left';
   } | null = null;
   const paintListeners = new Set<() => void>();
+  const camListeners = new Set<(c: { x: number; y: number; k: number }) => void>();
+  const wiresVisibleListeners = new Set<(visible: boolean) => void>();
+  let pendingWiresVisible: boolean | null = null;
   /** bindGestures installs this so a menu tap's trailing click is swallowed. */
   let armClickSwallow: ((x: number, y: number) => void) | null = null;
   /** bindGestures installs this so closeMenus() can drop the width popover. */
@@ -5648,14 +5664,32 @@ export function createMapView(
 
   function applyCam(): void {
     const g = host.querySelector('#mapViewport');
-    if (!g) return;
-    g.setAttribute(
-      'transform',
-      `translate(${cam.x} ${cam.y}) scale(${cam.k})`,
-    );
-    // L6: the menu follows its handle through pans and zooms.
-    if (levelMenu) positionLevelMenu();
-    if (linkPop) positionLinkPop();
+    if (g) {
+      g.setAttribute(
+        'transform',
+        `translate(${cam.x} ${cam.y}) scale(${cam.k})`,
+      );
+      if (levelMenu) positionLevelMenu();
+      if (linkPop) positionLinkPop();
+    }
+    for (const fn of [...camListeners]) fn(cam);
+  }
+
+  function resetZoom(): void {
+    stopMotion();
+    userCamGesture = true;
+    cancelFollowAnim();
+    const rect = host.getBoundingClientRect();
+    const mx = rect.width / 2;
+    const my = rect.height / 2;
+    const wx = (mx - cam.x) / (cam.k || 1);
+    const wy = (my - cam.y) / (cam.k || 1);
+    cam.k = 1;
+    cam.x = mx - wx;
+    cam.y = my - wy;
+    clampCamNow();
+    applyCam();
+    settleCam();
   }
 
   function resetCam(): void {
@@ -7470,6 +7504,9 @@ export function createMapView(
         pushUndo: pushDataStep,
         undo: undoMapEdit,
         editData: opts.onEditData,
+        onWiresVisibilityChange: (visible) => {
+          for (const fn of [...wiresVisibleListeners]) fn(visible);
+        },
         reveal: (net, coverTop) => {
           const hostRect = host.getBoundingClientRect();
           const limit = coverTop - hostRect.top - 8;
@@ -7496,6 +7533,11 @@ export function createMapView(
           animateCamTo(hardCam({ x: cam.x, y: cam.y + dy, k: cam.k }), 200);
         },
       });
+    }
+    if (pendingWiresVisible !== null) {
+      const next = pendingWiresVisible;
+      pendingWiresVisible = null;
+      netUi.setWiresVisible(next);
     }
     netUi.afterPaint();
     for (const el of overlays) host.appendChild(el);
@@ -9445,21 +9487,21 @@ export function createMapView(
     if (keyboardBound) return;
     keyboardBound = true;
     const modeButton = wire.modeButton ?? null;
+    const controlsEl = wire.controls ?? null;
     const onKey = (e: KeyboardEvent): void => {
       if (e.defaultPrevented) return;
-      // A button in the resize popover or in controls a host put inside the
-      // map keeps its own Enter / Space (no fold toggle on the way).
       const kt = e.target as Element | null;
-      // t2499u: Ctrl/⌘+Z (undo/redo) must reach the map even while a node menu /
-      // width pop is focused — style preview stays open across undos.
       const isMapUndoKey =
         (e.ctrlKey || e.metaKey) &&
         !e.altKey &&
         (e.key === 'z' || e.key === 'Z');
+      const inControls = !!kt?.closest?.('.of-map-controls');
+      if (inControls && (e.key === 'Enter' || e.key === ' ')) return;
       if (
         !isMapUndoKey &&
+        !inControls &&
         kt?.closest?.(
-          '.map-width-pop, .of-map-controls, .map-level-menu, .map-link-pop, .map-toast, .map-node-menu, .map-copied',
+          '.map-width-pop, .map-level-menu, .map-link-pop, .map-toast, .map-node-menu, .map-copied',
         )
       )
         return;
@@ -9487,6 +9529,7 @@ export function createMapView(
           activeElement: document.activeElement,
           host,
           modeButton,
+          controls: controlsEl,
           modifier: false,
         })
       ) {
@@ -9498,12 +9541,33 @@ export function createMapView(
         return;
       }
       if (
+        (e.ctrlKey || e.metaKey) &&
+        !e.altKey &&
+        e.key === '0' &&
+        mapKeyboardShouldHandle({
+          isActive: isActive(),
+          target: e.target as { tagName?: string; isContentEditable?: boolean } | null,
+          activeElement: document.activeElement,
+          host,
+          modeButton,
+          controls: controlsEl,
+          modifier: false,
+        })
+      ) {
+        e.preventDefault();
+        e.stopPropagation();
+        stopMotion();
+        resetZoom();
+        return;
+      }
+      if (
         !mapKeyboardShouldHandle({
           isActive: isActive(),
           target: e.target as { tagName?: string; isContentEditable?: boolean } | null,
           activeElement: document.activeElement,
           host,
           modeButton,
+          controls: controlsEl,
           modifier: (e.ctrlKey || e.metaKey || e.altKey) && !(e.key === '.' && nodeIconsOn && !e.altKey),
         })
       ) {
@@ -9571,6 +9635,10 @@ export function createMapView(
       } else if (e.key === 'f' || e.key === 'F') {
         e.preventDefault();
         fit();
+      } else if (e.key === 'r' || e.key === 'R') {
+        e.preventDefault();
+        stopMotion();
+        resetZoom();
       } else if (e.key === 'ArrowDown') {
         e.preventDefault();
         applyFocusMove('down');
@@ -9621,6 +9689,9 @@ export function createMapView(
     host.addEventListener('keydown', onKey);
     if (modeButton && !host.contains(modeButton)) {
       modeButton.addEventListener('keydown', onKey);
+    }
+    if (controlsEl && !host.contains(controlsEl)) {
+      controlsEl.addEventListener('keydown', onKey);
     }
   }
 
@@ -9712,12 +9783,39 @@ export function createMapView(
     paint,
     ensurePositions,
     resetCam,
+    resetZoom,
+    onCam: (fn: (c: { x: number; y: number; k: number }) => void) => {
+      camListeners.add(fn);
+      return () => {
+        camListeners.delete(fn);
+      };
+    },
     zoomAt,
     zoomBy,
     panBy,
     fit,
     applyCam,
     cam,
+    focusedColour: () => {
+      const k = getFocusId();
+      return k ? nodeByKey(k)?.color : undefined;
+    },
+    hasCircuit: () => (netUi ? netUi.hasCircuit() : docHasCircuit(getDoc())),
+    wiresVisible: () => (netUi ? netUi.wiresVisible() : (pendingWiresVisible ?? docHasCircuit(getDoc()))),
+    setWiresVisible: (on: boolean) => {
+      if (netUi) {
+        netUi.setWiresVisible(on);
+      } else {
+        pendingWiresVisible = !!on;
+        for (const fn of [...wiresVisibleListeners]) fn(!!on);
+      }
+    },
+    onWiresVisibleChange: (fn: (visible: boolean) => void) => {
+      wiresVisibleListeners.add(fn);
+      return () => {
+        wiresVisibleListeners.delete(fn);
+      };
+    },
     bindGestures,
     unbindGestures,
     bindKeyboard,
@@ -9870,7 +9968,7 @@ export function mountMapLevels(
  */
 export function mountMapControls(
   map: Pick<MapViewHandle, 'zoomBy' | 'fit' | 'panBy' | 'cam'> &
-    Partial<Pick<MapViewHandle, 'setWholeMapLevel' | 'currentWholeMapLevel' | 'onPaint'>>,
+    Partial<Pick<MapViewHandle, 'resetZoom' | 'onCam' | 'setWholeMapLevel' | 'currentWholeMapLevel' | 'onPaint'>>,
   container: HTMLElement,
   opts: { panArrows?: boolean; levels?: boolean } = {},
 ): HTMLElement {
@@ -9887,13 +9985,36 @@ export function mountMapControls(
     b.style.minWidth = '44px';
     b.style.minHeight = '44px';
     b.style.touchAction = 'manipulation';
-    // Touch activates on pointerup (a fling can drop the click); mouse and
-    // keyboard keep click. One activation per tap (0.2.30).
     bindTap(b, () => fn());
     bar.appendChild(b);
     return b;
   };
   mk('Zoom out', () => map.zoomBy(1 / 1.2));
+  const zoomBtn = document.createElement('button');
+  zoomBtn.type = 'button';
+  zoomBtn.className = 'of-zoom-reset';
+  zoomBtn.dataset.zoomReset = 'true';
+  zoomBtn.setAttribute('aria-label', 'Reset zoom to 100%');
+  zoomBtn.title = 'Reset zoom to 100% (r or Ctrl+0)';
+  zoomBtn.style.minWidth = '44px';
+  zoomBtn.style.minHeight = '44px';
+  zoomBtn.style.touchAction = 'manipulation';
+  const syncZoom = () => {
+    const pct = Math.round((map.cam?.k ?? 1) * 100);
+    zoomBtn.textContent = `${pct}%`;
+    const zoomed = pct !== 100;
+    zoomBtn.classList.toggle('is-zoomed', zoomed);
+    zoomBtn.dataset.zoomed = zoomed ? 'true' : 'false';
+  };
+  bindTap(zoomBtn, () => {
+    if (map.resetZoom) map.resetZoom();
+    else map.zoomBy(1 / (map.cam?.k || 1));
+    syncZoom();
+  });
+  map.onCam?.(syncZoom);
+  map.onPaint?.(syncZoom);
+  syncZoom();
+  bar.appendChild(zoomBtn);
   mk('Zoom in', () => map.zoomBy(1.2));
   mk('Fit', () => map.fit());
   if (opts.levels && map.setWholeMapLevel && map.currentWholeMapLevel && map.onPaint) {

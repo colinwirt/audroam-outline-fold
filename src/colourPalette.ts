@@ -251,11 +251,16 @@ export function openColourPalette(opts: ColourPaletteOptions): ColourPaletteHand
  * palette (stay-open, existing undo / style-preview). Or pass `onColour` for a
  * standalone picker.
  */
+const COLOUR_SWATCH_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="5.6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.7" fill="var(--tint, #8fd3a6)"/></svg>';
+
 export function createColourToolbarButton(opts: {
   label?: string;
   map?: {
     toggleColourPalette: (id?: string, how?: { toggle?: Element | null }) => boolean;
     onColourPaletteChange: (fn: (open: boolean) => void) => () => void;
+    focusedColour?: () => string | undefined;
+    onPaint?: (fn: () => void) => () => void;
   };
   value?: () => string | undefined;
   palette?: string;
@@ -265,22 +270,36 @@ export function createColourToolbarButton(opts: {
   const b = document.createElement('button');
   b.type = 'button';
   b.className = 'of-colour-toolbar-btn';
-  b.textContent = opts.label ?? 'Colour';
+  b.innerHTML = COLOUR_SWATCH_SVG;
   b.title = opts.label ?? 'Colour';
   b.setAttribute('aria-label', opts.label ?? 'Colour');
   b.setAttribute('aria-haspopup', 'menu');
   b.setAttribute('aria-pressed', 'false');
   b.setAttribute('aria-expanded', 'false');
   b.setAttribute('data-testid', 'of-colour-toolbar');
+  const syncTint = (raw?: string) => {
+    const resolved = resolveColour(raw);
+    if (resolved) {
+      b.style.setProperty('--tint', `var(--node-${resolved})`);
+      b.dataset.colour = resolved;
+    } else {
+      b.style.removeProperty('--tint');
+      delete b.dataset.colour;
+    }
+  };
+  const readTint = () => (opts.value ? opts.value() : opts.map?.focusedColour?.());
   const set = (on: boolean) => {
     b.setAttribute('aria-pressed', String(on));
     b.setAttribute('aria-expanded', String(on));
+    syncTint(readTint());
   };
+  syncTint(readTint());
   if (opts.map) {
     b.addEventListener('click', () => {
       opts.map!.toggleColourPalette(undefined, { toggle: b });
     });
     opts.map.onColourPaletteChange(set);
+    opts.map.onPaint?.(() => syncTint(readTint()));
   } else {
     let mine: ColourPaletteHandle | null = null;
     b.addEventListener('click', () => {
@@ -294,7 +313,10 @@ export function createColourToolbarButton(opts: {
         toggle: b,
         value: opts.value?.(),
         palette: opts.palette,
-        onColour: (c) => opts.onColour?.(c),
+        onColour: (c) => {
+          syncTint(c);
+          opts.onColour?.(c);
+        },
         container: opts.container,
         stayOpen: true,
         onClose: () => {

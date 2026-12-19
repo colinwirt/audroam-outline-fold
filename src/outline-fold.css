@@ -829,6 +829,14 @@
 .of-map-controls button:hover {
   border-color: var(--accent, var(--of-accent));
 }
+.of-map-controls .of-zoom-reset {
+  font-variant-numeric: tabular-nums;
+  padding: 0 8px;
+}
+.of-map-controls .of-zoom-reset.is-zoomed {
+  border-color: var(--accent, var(--of-accent));
+  color: var(--accent, var(--of-accent));
+}
 
 /* Fold to level (0.2.32, Design UX 2026-10-06). The handle is chrome: no
    callout, no text selection, so a hold there never starts a native one. */
@@ -1643,9 +1651,12 @@ div.of-unlock.of-unlock-sheet { border-radius: 12px 12px 8px 8px; border-left-wi
 .of-colour-palette { z-index: 8; }
 .of-colour-toolbar-btn {
   box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0;
   border-radius: 8px;
   border: 1px solid var(--map-menu-stroke, #2a3540);
   background: transparent;
@@ -1653,6 +1664,7 @@ div.of-unlock.of-unlock-sheet { border-radius: 12px 12px 8px 8px; border-left-wi
   font: inherit;
   cursor: pointer;
   touch-action: manipulation;
+  --tint: var(--of-muted, #8b9bab);
 }
 .of-colour-toolbar-btn[aria-pressed="true"] { background: #16324a; }
 
@@ -2333,9 +2345,12 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
 }
 .of-wires-toggle {
   pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   min-width: 44px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0;
   font: inherit;
   font-weight: 600;
   color: var(--text, var(--of-text));
@@ -2343,6 +2358,9 @@ html { --node-white: #ffffff; --node-white-hl: #ffffff; --node-white-ink: #0b1a2
   border: 1px solid var(--stroke, var(--of-stroke));
   border-radius: 10px;
   cursor: pointer;
+}
+.of-wires-toggle[hidden] {
+  display: none;
 }
 .of-wires-toggle[aria-pressed="true"] {
   border-color: var(--gold);
