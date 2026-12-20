@@ -555,6 +555,25 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   for (const surface of [bar, banner, pinMenu, pinPop, panel]) surface.addEventListener('pointerdown', (e) => e.stopPropagation());
+
+  let fingerDown = false;
+  let fingerPress = false;
+  let liftKeepsPinPop = false;
+  let liftPin = '';
+  let liftAt = 0;
+  let liftStartedPick: object | null = null;
+  host.addEventListener(
+    'pointerdown',
+    (e) => {
+      fingerDown = e.pointerType === 'touch' || e.pointerType === 'pen';
+      fingerPress = fingerDown;
+      liftKeepsPinPop = false;
+      liftPin = '';
+      liftStartedPick = null;
+    },
+    true,
+  );
+
   bar.addEventListener('click', (e) => {
     const t = e.target as Element;
     if (t.closest('.of-net-colour-btn')) {
@@ -755,6 +774,19 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   function pressPin(anchor: string, seat?: string | null): void {
+    if (liftKeepsPinPop) return;
+    const pickBefore = pick;
+    liftPin = fingerPress ? anchor : '';
+    liftAt = performance.now();
+    liftStartedPick = null;
+    try {
+      pressPinTap(anchor, seat);
+    } finally {
+      if (liftPin && !pickBefore && pick) liftStartedPick = pick;
+    }
+  }
+
+  function pressPinTap(anchor: string, seat?: string | null): void {
     pinPressedAt = performance.now();
     pinPressedAnchor = anchor;
     const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
@@ -781,9 +813,28 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   host.addEventListener(
+    'pointerup',
+    (e) => {
+      fingerDown = false;
+    },
+    true,
+  );
+  host.addEventListener('pointercancel', () => {
+    fingerDown = false;
+  }, true);
+
+  host.addEventListener(
     'click',
     (e) => {
       const t = e.target as Element | null;
+      if (liftKeepsPinPop) {
+        liftKeepsPinPop = false;
+        if (t?.closest('.of-pin-menu')) {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       if (host.dataset.mapGesture === 'pan') {
         delete host.dataset.mapGesture;
         return;
@@ -949,6 +1000,20 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   function openPin(anchor: string, clientX: number, clientY: number): void {
+    if (fingerDown) liftKeepsPinPop = true;
+    else if (liftPin === anchor && performance.now() - liftAt < 700) {
+      if (liftStartedPick && pick === liftStartedPick) {
+        pick = null;
+        renderBanner();
+        styleSelection();
+      }
+      liftPin = '';
+      liftStartedPick = null;
+      if (!pick) {
+        pinMenu.hidden = true;
+        liftKeepsPinPop = true;
+      }
+    }
     if (pick) {
       pinMenu.hidden = true;
       pinPop.hidden = true;
