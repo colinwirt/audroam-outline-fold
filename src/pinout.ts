@@ -17,6 +17,7 @@ import { pinColours, pinWires, wireStroke } from './pinWires.js';
  * pin's name as its role. Pin names take letters, digits, `_` and `-`: the dot
  * joins a pin to its owner's anchor (`3bus1.p1`). A lone `-` is a blank cell in a
  * grid. `-@e` (also n, s, w, and the corners) is an empty square on that edge.
+ * A plain `-` in edge/face layout is an empty east-face square at its list position.
  *
  * An edge places a pin on a side of a box and is ignored in a grid. A cell names a
  * grid slot, columns as letters (A, B, … Z, AA …) and rows as numbers from 1, as a
@@ -39,7 +40,7 @@ export interface PinSpec {
   cellStep?: number;
   /** Index of the item the pin came from. */
   item: number;
-  /** A `-` placeholder. In a grid it takes a cell. With an edge it is an empty square. It is not a pin. */
+  /** A `-` placeholder. In a grid it takes a cell. On a face it is an empty square. It is not a pin. */
   blank?: true;
 }
 
@@ -322,7 +323,7 @@ export interface PinBoxLayout {
 }
 
 export const PIN_CELL_H = 16;
-/** An unconnected edge mark (`-@e`) is a square, smaller than a named pin. */
+/** An unconnected face mark (`-` or `-@e`) is a square, smaller than a named pin. */
 const NC_SQUARE = 10;
 export const PIN_GAP = 4;
 const PIN_CHAR_W = 6.4;
@@ -393,7 +394,6 @@ export function layoutPinBox(model: PinoutModel, opts: PinBoxOptions = {}): PinB
   }
   const sides: Record<PinSide, { pin: PinSpec; rank: number; order: number }[]> = { n: [], e: [], s: [], w: [] };
   model.pins.forEach((pin, order) => {
-    if (pin.blank && !pin.edge) return;
     const placed = sideAndOrder(pin, pin.blank ? undefined : opts.pins?.[pin.name]?.type);
     let side = placed.side;
     for (let i = 0; i < turns; i++) side = ROTATE[side];

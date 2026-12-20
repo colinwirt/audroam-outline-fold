@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.53
+
+- Plain `-` items in edge/face pinout layout render as blank NC squares, alongside explicit `-@n`, `-@e`, `-@s`, `-@w` and corner marks. They remain outside pin anchors and wire targets.
+
 ## 0.7.49
 
 - Fix wire self-loops on laned edge leads and plain spans, route opposite-side edge pins cleanly outside their pin cell and pill without obscuring pin text, support `-@e` empty edge marks, and add wire self-loop and cell-clearance tests.

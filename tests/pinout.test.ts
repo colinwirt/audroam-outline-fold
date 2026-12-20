@@ -258,11 +258,30 @@ describe('grid headers and blank cells', () => {
     expect(grid.pins.map((p) => p.name)).toEqual(['p1', 'p2']);
   });
 
-  it('edge mode leaves out `-` items and marks no pin 1', () => {
+  it('plain `-` items draw blank squares on a pin face', () => {
+    const parsed = parsePinout('a@w,-,b@e,c@e');
+    expect(parsed.diagnostics).toEqual([]);
+    const box = layoutPinBox(parsed.model);
+    expect(box.pins.map((p) => p.name)).toEqual(['a', 'b', 'c']);
+    expect(box.blanks).toHaveLength(1);
+    const blank = box.blanks[0]!;
+    expect(blank.w).toBe(blank.h);
+    expect(blank.w).toBeLessThan(box.pins.find((p) => p.name === 'b')!.w);
+    const b = box.pins.find((p) => p.name === 'b')!;
+    const c = box.pins.find((p) => p.name === 'c')!;
+    expect(blank.y).toBeLessThan(b.y);
+    expect(b.y).toBeLessThan(c.y);
+    expect(blank.x + blank.w / 2).toBeCloseTo(box.body.x + box.body.w);
+  });
+
+  it('edge mode leaves plain `-` items out of pin anchors and draws them as blanks', () => {
     const box = layoutPinBox(parsePinout('a@n,-,b@s').model);
     expect(box.mode).toBe('edge');
     expect(box.pins.map((p) => p.name)).toEqual(['a', 'b']);
-    expect(box).toEqual(layoutPinBox(parsePinout('a@n,b@s').model));
+    expect(box.blanks).toHaveLength(1);
+    expect(box.blanks[0]!.w).toBe(10);
+    expect(box.blanks[0]!.h).toBe(10);
+    expect(layoutPinBox(parsePinout('a@n,b@s').model).blanks).toEqual([]);
     expect(pinBoxSvg(box, 0, 0)).not.toContain('map-pin-one');
   });
 
