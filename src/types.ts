@@ -118,6 +118,10 @@ export interface OutlineNode {
   icon?: string;
   /** 0.5.18 (EP-39, Q16): user cloud owned by this node: `default` (`<cloud>`) or a colour name (`<cloud:teal>`). */
   cloud?: string;
+  /** Circuit plugin region tag (`<circuit:ID>`, `<cct:ID>`, `<circuit>`, `<cct>`). Empty string when bare. */
+  circuit?: string;
+  /** Exact spelling of the circuit tag as written, for lossless round-tripping. */
+  circuitTag?: string;
   /** 0.5.21: thumbnail asset key from `<img:key>` (entry in `--- assets ---`). */
   img?: string;
   /**

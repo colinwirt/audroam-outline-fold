@@ -57,7 +57,7 @@ describe('a circuit region on the map', () => {
   it('hides the whole region when its owner is folded', () => {
     const doc = parse(
       [
-        '- Station <id:st>',
+        '- Station <circuit> <id:st>',
         '  - Board <p:a@e> <id:board>',
         '    - Lamp <p:a@w> <id:lamp>',
         '- Next <id:next>',
@@ -79,7 +79,7 @@ describe('a circuit region on the map', () => {
 
   it('places boards from the outline, and a loom does not move them', () => {
     const tree = [
-      '- Rig <id:rig>',
+      '- Rig <circuit> <id:rig>',
       '  - Supply <p:out@e> <id:sup>',
       '  - Bus <p:a@e,b@e> <id:bus>',
       '    - FTDI <p:tx@e,rx@e> <id:ftdi>',
@@ -110,7 +110,7 @@ describe('a circuit region on the map', () => {
 
   it('keeps the same board placement when a sibling note is added', () => {
     const body = [
-      '- Station <id:st>',
+      '- Station <circuit> <id:st>',
       '  - Board <p:a@e> <id:board>',
       '    - Lamp <p:a@w> <id:lamp>',
       '',
@@ -120,7 +120,7 @@ describe('a circuit region on the map', () => {
       '---',
     ].join('\n');
     const withNote = [
-      '- Station <id:st>',
+      '- Station <circuit> <id:st>',
       '  - Board <p:a@e> <id:board>',
       '    - Lamp <p:a@w> <id:lamp>',
       '- Note <id:note>',

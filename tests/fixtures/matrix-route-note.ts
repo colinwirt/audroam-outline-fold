@@ -4,7 +4,7 @@
  * pin, and its route says which way the wire leaves both ends.
  */
 export const MATRIX_NOTE = [
-  '- Matrix bench <id:mb>',
+  '- Matrix bench <circuit:mb> <id:mb>',
   '  - Key matrix <p:r1..4,c1..4,s1..4> <id:km>',
   '  - Scanner <p:o1..4@e,i1..4@w> <id:sc>',
   '',

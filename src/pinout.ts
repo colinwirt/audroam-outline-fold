@@ -1,7 +1,8 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import type { TagDiagnostic, TagPlugin } from './tagPlugins.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
-import { pinColours, pinWires, wireStroke } from './pinWires.js';
+import { wireStroke } from './pinWires.js';
+import { indexCircuitRegions, sliceCircuitRegions } from './circuitRegion.js';
 
 /**
  * `<p:…>` pinout tag. Grammar:
@@ -211,21 +212,13 @@ function walk(nodes: readonly OutlineNode[] | undefined, fn: (n: OutlineNode) =>
  * not written ids, not nodes, and never written into the text. A written id with the
  * same name wins and the derived one is left out.
  */
-export function pinAnchors(doc: Pick<OutlineFoldDoc, 'nodes'>): Map<string, PinTarget> {
-  const written = new Set<string>();
-  walk(doc.nodes, (n) => {
-    if (n.writtenId) written.add(n.writtenId);
-  });
+export function pinAnchors(doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>): Map<string, PinTarget> {
   const out = new Map<string, PinTarget>();
-  walk(doc.nodes, (n) => {
-    if (!n.writtenId) return;
-    const p = nodePinout(n);
-    for (const pin of p?.model.pins ?? []) {
-      if (pin.blank) continue;
-      const id = pinAnchor(n.writtenId, pin.name);
-      if (!written.has(id) && !out.has(id)) out.set(id, { owner: n, pin: pin.name });
+  for (const region of sliceCircuitRegions(doc)) {
+    for (const [id, target] of region.anchors) {
+      if (!out.has(id)) out.set(id, target);
     }
-  });
+  }
   return out;
 }
 
@@ -649,28 +642,7 @@ export function pinBoxOptions(node: OutlineNode, model: PinoutModel, data: DataF
 
 /** The laid-out pin box for a node with `<p:>`, or null. */
 export function nodePinBox(node: OutlineNode, doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>, data?: DataFields): PinBoxLayout | null {
-  const p = nodePinout(node);
-  if (!p || !p.model.pins.some((pin) => !pin.blank)) return null;
-  const fields = data ?? readDataFields(doc);
-  const box = layoutPinBox(p.model, pinBoxOptions(node, p.model, fields, pinColours(pinWires(doc, fields))));
-  const diagnostics = [...p.diagnostics, ...box.diagnostics];
-  const through: GridCell[] = [];
-  if (node.writtenId) {
-    for (const [key, rec] of fields) {
-      if (!key.startsWith(node.writtenId + '.')) continue;
-      const address = key.slice(node.writtenId.length + 1);
-      if (rec.through === undefined) continue;
-      const cell = parseCellAddress(address);
-      if (String(rec.through).trim().toLowerCase() !== 'yes') {
-        diagnostics.push(warn('bad-through', `${key}/through must be yes; it is ignored`));
-      } else if (!cell) {
-        diagnostics.push(warn('bad-through-address', `${key}/through names no grid address; it is ignored`));
-      } else {
-        through.push(cell);
-      }
-    }
-  }
-  return { ...box, diagnostics, through };
+  return indexCircuitRegions(doc, data).boardFor(node)?.pinBox ?? null;
 }
 
 const escXml = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');

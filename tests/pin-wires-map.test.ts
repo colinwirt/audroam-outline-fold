@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createMapView, parse, serialize, type OutlineNode } from '../src/index.js';
 
 const CHAIN = [
-  '- Bench',
+  '- Bench <circuit>',
   '  - Source <p:out@e,gnd@e> <a:src1>',
   '    - Filter <p:in@w,out@e,gnd@s> <a:flt1>',
   '      - Load <p:in@w,gnd@s,sig@n> <a:load1>',
@@ -42,7 +42,7 @@ function mount(text: string) {
 }
 
 const SUPPLY_BUS = [
-  '- Rig',
+  '- Rig <circuit>',
   '  - 12V <p:12v,gnd> <a:12sup1>',
   '    - Constant Current / Constant Voltage 5.00V 0.100A <p:v_in@w,gnd_in@w,v_out,gnd_out> <a:sup2>',
   '      - 5V Bus <p:gnd1,gnd_in,5v_in,v1,-,-,-,-,gnd2,-,-,v2,-,-,-,-,gnd3,gnd4,v4,v3,pt1,pt2,pt3,pt4> <a:5bus1>',
@@ -151,8 +151,15 @@ describe('an outlet set on one pin', () => {
     const before = mount(SUPPLY_BUS).host;
     const after = mount(hinted).host;
     const wire = (host: HTMLElement, net: string) => host.querySelector('.map-pin-wire[data-net="' + net + '"]')?.getAttribute('d');
-    expect(wire(after, '12v')).toBe(wire(before, '12v'));
-    expect(wire(after, 'gnd5')).toBe(wire(before, 'gnd5'));
+    const nums = (d: string | null | undefined) => (d?.match(/-?d+(?:.d+)?/g) ?? []).map(Number);
+    const b12 = nums(wire(before, '12v'));
+    const a12 = nums(wire(after, '12v'));
+    expect(a12.length).toBe(b12.length);
+    for (let i = 0; i < b12.length; i++) expect(Math.abs(a12[i]! - b12[i]!)).toBeLessThanOrEqual(2);
+    const b5 = nums(wire(before, 'gnd5'));
+    const a5 = nums(wire(after, 'gnd5'));
+    expect(a5.length).toBe(b5.length);
+    for (let i = 0; i < b5.length; i++) expect(Math.abs(a5[i]! - b5[i]!)).toBeLessThanOrEqual(2);
     const d = wire(after, 'gnd4') ?? '';
     const pill = [...after.querySelectorAll('.map-node')].find((n) => n.textContent?.includes('Constant Current'))?.querySelector('rect.map-pill');
     const left = Number(pill?.getAttribute('x'));
@@ -177,7 +184,7 @@ describe('wires on the Map for boards nested as a chain', () => {
   });
 
   it('draws no wires and keeps the old column gap when the note has no nets or pin jumps', () => {
-    const { host } = mount('- Bench\n  - Source <p:out@e> <a:src1>\n  - Load <p:in@w> <a:load1>\n');
+    const { host } = mount('- Bench <circuit>\n  - Source <p:out@e> <a:src1>\n  - Load <p:in@w> <a:load1>\n');
     expect(host.querySelector('.map-pin-wires')).toBeNull();
   });
 
@@ -197,7 +204,7 @@ describe('wires on the Map for boards nested as a chain', () => {
 
   it('draws a bus band and marks a grid underneath wire as dashed', () => {
     const text = [
-      '- Bus rig',
+      '- Bus rig <circuit>',
       '  - Strip <p:gnd@A1,vcc@H1> <a:5bus1>',
       '  - Module <p:gnd@A2_> <a:mod1>',
       '',

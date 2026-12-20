@@ -42,7 +42,7 @@ export function sensorNets(o: BenchOptions = {}): BenchNet[] {
 /** The bench with sda routed as given, or with no route line for 'auto'. */
 export function sensorBenchNote(route: 'top' | 'bottom' | 'auto' = 'bottom', o: BenchOptions = {}): string {
   return [
-    '- Sensor bench <id:sb>',
+    '- Sensor bench <circuit:sb> <id:sb>',
     '  - AMS1117 <p:vin@w,gnd@s,vout@e> <id:reg>',
     '    - Wi-Fi module <p:' + MODULE.join(',') + '> <id:wm>',
     '  - Level shifter <p:' + SHIFTER.join(',') + '> <id:ls>',

@@ -199,7 +199,8 @@ import { toggleTask, setTask, nextTaskState, nextTaskCycle, shouldFireAction, ta
 import { mapRefOf, type MapNodeRef } from './mapRef.js';
 import { carryTrailer } from './trailingBlocks.js';
 import { nodePinBox, pinAnchors, pinBoxSvg, type PinBoxLayout } from './pinout.js';
-import { pinBusBandsSvg, pinWarningsFor, pinWireRoom, pinWires, pinWiresSvg, readBuses, type WirePort } from './pinWires.js';
+import { pinBusBandsSvg, pinWireRoom, pinWiresSvg, type WirePort } from './pinWires.js';
+import { indexCircuitRegions, regionWarningsFor, sliceCircuitRegions, type CircuitRegionIndex, type CircuitRegionModel } from './circuitRegion.js';
 import { type PackedCircuit } from './circuitPack.js';
 import { readDataFields } from './dataBlock.js';
 import { readNetRecords } from './netEdits.js';
@@ -1352,34 +1353,108 @@ function pinPortsMarkup(box: PinBoxLayout, owner: string, bx: number, by: number
 
 
 
-function wireLayerSvg(svg: SVGSVGElement, doc: OutlineFoldDoc): string {
-  const groups = [...svg.querySelectorAll<SVGGElement>('.map-pin-ports')];
-  if (!groups.length) return '';
-  const ports = new Map<string, WirePort>();
-  const pills: { x: number; y: number; w: number; h: number }[] = [];
-  for (const g of groups) {
-    const node = g.closest('.map-node');
-    const pillEl = node ? ([...node.children].find((c) => c.matches('rect.map-pill')) as SVGGraphicsElement | undefined) : undefined;
-    if (!pillEl) continue;
-    const pill = { x: Number(pillEl.getAttribute('x')), y: Number(pillEl.getAttribute('y')), w: Number(pillEl.getAttribute('width')), h: Number(pillEl.getAttribute('height')) };
-    pills.push(pill);
-    const data = JSON.parse(g.getAttribute('data-ports') ?? '{}') as { b: number[]; p: { a: string; x: number; y: number; s: WirePort['side']; c: number[] }[] };
-    const grid = { x: data.b[0]!, y: data.b[1]!, w: data.b[2]!, h: data.b[3]! };
-    for (const p of data.p) {
-      if (!ports.has(p.a)) ports.set(p.a, { anchor: p.a, x: p.x, y: p.y, side: p.s, cell: { x: p.c[0]!, y: p.c[1]!, w: p.c[2]!, h: p.c[3]! }, grid, pill });
+const WIRE_REGION_CACHE_MAX = 64;
+const wireRegionSvgCache = new Map<string, string>();
+let wireRegionCacheHits = 0;
+let wireRegionCacheMisses = 0;
+
+/** @internal Cache hit/miss counters for region wire SVG memoization tests. */
+export function _wireRegionCacheStats(): { hits: number; misses: number; size: number } {
+  return { hits: wireRegionCacheHits, misses: wireRegionCacheMisses, size: wireRegionSvgCache.size };
+}
+
+function wireRegionFingerprint(
+  region: CircuitRegionModel,
+  items: { pill: { x: number; y: number; w: number; h: number }; portsRaw: string | null; handle: { x: number; y: number } | null }[],
+): string {
+  const parts: string[] = [region.instanceKey];
+  for (const w of region.wires) {
+    const ex = w.exits ? Object.entries(w.exits).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => k + '=' + v).join(',') : '';
+    parts.push('w:' + (w.net ?? '') + ':' + w.colour + ':' + w.pins.join(',') + ':' + (w.route ?? '') + ':' + (w.underside ? '1' : '0') + ':' + ex);
+  }
+  for (const b of region.buses) {
+    parts.push('b:' + b.net + ':' + b.colour + ':' + b.owner + ':' + b.range);
+  }
+  for (const it of items) {
+    parts.push('p:' + it.pill.x + ',' + it.pill.y + ',' + it.pill.w + ',' + it.pill.h + ':' + (it.portsRaw ?? '') + ':' + (it.handle ? it.handle.x + ',' + it.handle.y : ''));
+  }
+  return parts.join('|');
+}
+
+function wireLayerSvg(svg: SVGSVGElement, regions: readonly CircuitRegionModel[]): string {
+  if (!regions.length) return '';
+  const regionNodes = new Map<string, Element[]>();
+  for (const node of svg.querySelectorAll('.map-node[data-circuit-region]')) {
+    const rk = node.getAttribute('data-circuit-region');
+    if (!rk) continue;
+    const list = regionNodes.get(rk) ?? [];
+    list.push(node);
+    regionNodes.set(rk, list);
+  }
+  const out: string[] = [];
+  for (const region of regions) {
+    const nodes = regionNodes.get(region.instanceKey) ?? [];
+    if (!nodes.length) continue;
+    const items: { pill: { x: number; y: number; w: number; h: number }; portsRaw: string | null; handle: { x: number; y: number } | null }[] = [];
+    let hasPorts = false;
+    for (const node of nodes) {
+      const pillEl = [...node.children].find((c) => c.matches('rect.map-pill')) as SVGGraphicsElement | undefined;
+      if (!pillEl) continue;
+      const pill = {
+        x: Number(pillEl.getAttribute('x')),
+        y: Number(pillEl.getAttribute('y')),
+        w: Number(pillEl.getAttribute('width')),
+        h: Number(pillEl.getAttribute('height')),
+      };
+      const g = node.querySelector<SVGGElement>('.map-pin-ports');
+      const portsRaw = g ? g.getAttribute('data-ports') : null;
+      if (portsRaw) hasPorts = true;
+      const handleEl = node.querySelector<SVGGElement>('.map-fold-indicator');
+      let handle: { x: number; y: number } | null = null;
+      if (handleEl) {
+        const m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(handleEl.getAttribute('transform') ?? '');
+        if (m) handle = { x: Number(m[1]), y: Number(m[2]) };
+      }
+      items.push({ pill, portsRaw, handle });
     }
+    if (!hasPorts) continue;
+    const fp = wireRegionFingerprint(region, items);
+    const cached = wireRegionSvgCache.get(fp);
+    if (cached !== undefined) {
+      wireRegionCacheHits++;
+      wireRegionSvgCache.delete(fp);
+      wireRegionSvgCache.set(fp, cached);
+      if (cached) out.push(cached);
+      continue;
+    }
+    wireRegionCacheMisses++;
+    const ports = new Map<string, WirePort>();
+    const pills: { x: number; y: number; w: number; h: number }[] = [];
+    const handles: { x: number; y: number }[] = [];
+    for (const it of items) {
+      pills.push(it.pill);
+      if (it.handle) handles.push(it.handle);
+      if (it.portsRaw) {
+        const data = JSON.parse(it.portsRaw) as { b: number[]; p: { a: string; x: number; y: number; s: WirePort['side']; c: number[] }[] };
+        const grid = { x: data.b[0]!, y: data.b[1]!, w: data.b[2]!, h: data.b[3]! };
+        for (const p of data.p) {
+          if (!ports.has(p.a)) ports.set(p.a, { anchor: p.a, x: p.x, y: p.y, side: p.s, cell: { x: p.c[0]!, y: p.c[1]!, w: p.c[2]!, h: p.c[3]! }, grid, pill: it.pill });
+        }
+      }
+    }
+    const buses = ports.size ? pinBusBandsSvg(region.buses, ports, region.wires) : '';
+    const wires = ports.size ? pinWiresSvg(region.wires, ports, pills, handles) : '';
+    const rendered = (buses || wires)
+      ? `<g class="map-circuit-wires" data-circuit-region="${esc(region.instanceKey)}">${buses}${wires}</g>`
+      : '';
+    if (wireRegionSvgCache.size >= WIRE_REGION_CACHE_MAX) {
+      const oldest = wireRegionSvgCache.keys().next().value;
+      if (oldest !== undefined) wireRegionSvgCache.delete(oldest);
+    }
+    wireRegionSvgCache.set(fp, rendered);
+    if (rendered) out.push(rendered);
   }
-  for (const el of svg.querySelectorAll<SVGGraphicsElement>('.map-node > rect.map-pill')) {
-    const pill = { x: Number(el.getAttribute('x')), y: Number(el.getAttribute('y')), w: Number(el.getAttribute('width')), h: Number(el.getAttribute('height')) };
-    if (!pills.some((q) => q.x === pill.x && q.y === pill.y)) pills.push(pill);
-  }
-  const handles = [...svg.querySelectorAll<SVGGElement>('.map-fold-indicator')].map((g) => {
-    const m = /translate\(([-\d.]+)[ ,]+([-\d.]+)\)/.exec(g.getAttribute('transform') ?? '');
-    return m ? { x: Number(m[1]), y: Number(m[2]) } : null;
-  }).filter((h): h is { x: number; y: number } => h !== null);
-  const wires = pinWiresSvg(pinWires(doc), ports, pills, handles);
-  const buses = pinBusBandsSvg(readBuses(readDataFields(doc)), ports, pinWires(doc));
-  return buses + wires;
+  return out.join('');
 }
 
 
@@ -1400,6 +1475,7 @@ function nodePillOpts(
   key?: string,
   doc?: OutlineFoldDoc,
   code = false,
+  circuits?: CircuitRegionIndex,
 ): PillSizeOptions {
   const lay =
     (key && nodeLayout ? nodeLayout[key] : undefined) ||
@@ -1417,7 +1493,7 @@ function nodePillOpts(
     return {
       timeLeaf: tl,
       fontSize: timeLeafNodeFontPx(lay?.fontSize, defaults?.fontSize, undefined),
-      ...nodeChips(n, doc, code),
+      ...nodeChips(n, doc, code, circuits),
       code,
     };
   }
@@ -1456,7 +1532,7 @@ function timeLeafPaintOpts(
  * Chips after the caption (0.2.34): thread pill, `#N` notes (`<t:N>`, then
  * caption `[label](#pnid:N)`), `<r:x>` jumps labelled with the target's caption.
  */
-function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false): MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } {
+function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false, circuits?: CircuitRegionIndex): MapChipSpec & { thumb?: ThumbSpec; pinBox?: PinBoxLayout | null } {
   const notes = resolveNoteLinks(n);
   // Moved `[>N]`: the managing task draws first, as a `#N` pill.
   const moved = n.task === 'moved' ? movedNoteId(n.movedTo) : null;
@@ -1476,7 +1552,7 @@ function nodeChips(n: OutlineNode, doc?: OutlineFoldDoc, code = false): MapChipS
   if (ext) out.movedHref = n.movedTo!;
   const progress = taskProgressLabel(n);
   if (progress) out.progress = progress;
-  if (n.tags && doc && !timeLeafKind(n)) out.pinBox = nodePinBox(n, doc);
+  if (n.tags && doc && !timeLeafKind(n)) out.pinBox = circuits ? (circuits.boardFor(n)?.pinBox ?? null) : nodePinBox(n, doc);
   if (n.img && !timeLeafKind(n)) {
     const a = doc?.assets?.find((e) => e.key === n.img);
     out.thumb = { src: safeAssetSrc(a?.src), natW: a?.w, natH: a?.h, alt: a?.alt };
@@ -1691,12 +1767,26 @@ export function autoPackPositions(
   }
   for (const root of doc.nodes || []) walkVis(root, 0);
 
+  const circuits = indexCircuitRegions(doc);
   const positions: Record<string, MapPoint> = {};
   const paintedSize = new Map<string, { w: number; h: number }>();
   const bandOf = new Map<string, { top: number; bottom: number }>();
   let colGaps: number[] = opts.colGaps ? [...opts.colGaps] : [];
-  const stepGap = (col: number) => {
-    const wire = colGaps[col] ?? 0;
+  interface RegionSpacing {
+    colGaps: number[];
+    outerLeft: number;
+    outerRight: number;
+    baseCol: number;
+  }
+  const regionSpacing = new Map<string, RegionSpacing>();
+  for (const r of circuits.regions) {
+    regionSpacing.set(r.instanceKey, { colGaps: [], outerLeft: 0, outerRight: 0, baseCol: 0 });
+  }
+  const stepGapFor = (rk: string | null, col: number) => {
+    if (!rk) return gapX;
+    const rs = regionSpacing.get(rk);
+    if (!rs) return gapX;
+    const wire = rs.colGaps[col - rs.baseCol] ?? 0;
     return wire > 0 ? wire : gapX;
   };
   let wireLeft = opts.wireLeft ?? 0;
@@ -1707,6 +1797,7 @@ export function autoPackPositions(
   interface PackedPin {
     key: string;
     id?: string | null;
+    regionKey: string | null;
     pinBox: PinBoxLayout | null;
     /** How many column gaps sit to the left of this pill. */
     col: number;
@@ -1823,15 +1914,11 @@ export function autoPackPositions(
     return Number.isFinite(bottomEdge) ? bottomEdge : slotTop;
   }
 
-  const wireList = pinWires(doc);
-  const anchorOf = pinAnchors(doc);
-  const boxCache = new Map<OutlineNode, PinBoxLayout | null>();
   function pinBoxOf(n: OutlineNode): PinBoxLayout | null {
-    const hit = boxCache.get(n);
-    if (hit !== undefined) return hit;
-    const box = n.tags ? nodePinBox(n, doc) : null;
-    boxCache.set(n, box);
-    return box;
+    return circuits.boardFor(n)?.pinBox ?? null;
+  }
+  function regionKeyOf(n: OutlineNode): string | null {
+    return circuits.regionFor(n)?.instanceKey ?? null;
   }
   function isPin(n: OutlineNode): boolean {
     return !!pinBoxOf(n);
@@ -1869,7 +1956,7 @@ export function autoPackPositions(
     const code = codes.get(n) === true;
     const shown = displayCaption(n.title);
     const label = nodeIconLabel(n, code ? shown : captionWithoutLinks(shown));
-    const painted = pillSize(label, nodePillOpts(n, nodeLayout, defaults, key, doc, code));
+    const painted = pillSize(label, nodePillOpts(n, nodeLayout, defaults, key, doc, code, circuits));
     paintedSize.set(key, { w: painted.w, h: painted.h });
     return { key, w: painted.w, h: painted.h, pinBox: painted.pinBox ?? null };
   }
@@ -1900,7 +1987,7 @@ export function autoPackPositions(
         places.push({ id: b.id, x: left, y: innerTop, w: b.w, h: b.h, col, row: 0 });
         return { top, bottom: innerTop + b.h + b.bandBottom, right: left + b.w };
       }
-      const childLeft = left + b.w + stepGap(col);
+      const childLeft = left + b.w + stepGapFor(regionKeyOf(node), col0 + col);
       let y = innerTop;
       const from = places.length;
       let right = childLeft;
@@ -1949,6 +2036,7 @@ export function autoPackPositions(
       frames.push({
         key: p.id,
         id: b.node.writtenId,
+        regionKey: regionKeyOf(b.node),
         pinBox: b.pinBox,
         col: col0 + p.col,
         circuit: true,
@@ -1992,10 +2080,15 @@ export function autoPackPositions(
     paintedSize.set(key, { w: painted.w, h: painted.h });
     const band = bandOf.get(key) ?? { top: 0, bottom: 0 };
     const x = groupLeft + painted.w / 2;
+    const rk = regionKeyOf(n);
+    const isRegionRoot = rk !== null && circuits.byRoot.get(n)?.instanceKey === rk;
+    const rs = rk ? regionSpacing.get(rk) : undefined;
+    if (isRegionRoot && rs) rs.baseCol = col;
     const place = (y: number) => {
       frames.push({
         key,
         id: n.writtenId,
+        regionKey: rk,
         pinBox: painted.pinBox ?? null,
         col,
         pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
@@ -2016,7 +2109,8 @@ export function autoPackPositions(
 
     const owned = ownedPins(n);
     if (isPin(n)) {
-      const packed = placeCircuitBoards(owned, groupLeft, top + band.top, col, key);
+      const boardOriginX = isRegionRoot && rs ? groupLeft + rs.outerLeft : groupLeft;
+      const packed = placeCircuitBoards(owned, boardOriginX, top + band.top, col, key);
       const spot = packed.places.find((p) => p.id === key)!;
       const noteCol = col + Math.max(...packed.places.map((p) => p.col)) + 1;
       stackSideNotes(owned, packed.right + gapX, packed.top, depth + 1, noteCol);
@@ -2024,6 +2118,7 @@ export function autoPackPositions(
       frames.push({
         key,
         id: n.writtenId,
+        regionKey: rk,
         pinBox: painted.pinBox ?? null,
         col: col + spot.col,
         circuit: true,
@@ -2035,7 +2130,9 @@ export function autoPackPositions(
     // Wire room is the gap between boards. A plain step keeps the ordinary
     // gap, so a chain with no circuit does not inherit the wire floor.
     const intoCircuit = kids.some((k) => isPin(k));
-    const childGroupLeft = groupLeft + painted.w + (intoCircuit ? stepGap(col) : gapX);
+    const baseStep = intoCircuit ? stepGapFor(rk, col) : gapX;
+    const regionLeftPad = isRegionRoot && rs && rs.outerLeft > 0 ? Math.max(baseStep, rs.outerLeft) : baseStep;
+    const childGroupLeft = groupLeft + painted.w + regionLeftPad;
     const childDepth = n.cloud ? depth + 1 : depth;
     const innerTop = top + band.top;
     if (owned.length) {
@@ -2196,6 +2293,7 @@ export function autoPackPositions(
       frames.push({
         key,
         id: n.writtenId,
+        regionKey: null,
         pinBox: painted.pinBox ?? null,
         col: depth,
         pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
@@ -2239,9 +2337,10 @@ export function autoPackPositions(
   }
 
   function visibleHasPins(nodes: readonly OutlineNode[]): boolean {
+    if (!circuits.regions.length) return false;
     for (const n of nodes) {
       if (!n || mapSkipsNode(doc, n)) continue;
-      if (n.tags && nodePinBox(n, doc)) return true;
+      if (circuits.boardFor(n)) return true;
       if (hasKids(n) && !isNodeCollapsed(n.sessionKey) && n.children && visibleHasPins(n.children)) return true;
     }
     return false;
@@ -2280,82 +2379,105 @@ export function autoPackPositions(
       if (i < drawn.length - 1) top += stackGap(drawn[i]!, drawn[i + 1]!, 0, gapY * 2);
     }
   };
-  const columnLeft = () => Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin, wireLeft ? wireLeft + margin : 0);
+  const columnLeft = () => Math.max(margin, edge > 0 ? edge + CLOUD_OUTER : margin);
   packAt(columnLeft());
-  if (!opts.keepWireRoom && frames.some((f) => f.pinBox && f.id)) {
-    const ports = new Map<string, WirePort>();
-    const pills: { x: number; y: number; w: number; h: number }[] = [];
-    for (const f of frames) {
-      if (!f.pinBox || !f.id) continue;
-      pills.push(f.pill);
-      const bx = f.pill.x + (f.pill.w - f.pinBox.w) / 2;
-      const by = f.pill.y + f.pill.h - f.pinBox.h - PIN_BOX_PAD;
-      for (const p of f.pinBox.pins) {
-        const anchor = `${f.id}.${p.name}`;
-        if (ports.has(anchor)) continue;
-        ports.set(anchor, {
-          anchor,
-          x: bx + p.port.x,
-          y: by + p.port.y,
-          side: p.side,
-          cell: { x: bx + p.x, y: by + p.y, w: p.w, h: p.h },
-          grid: { x: bx, y: by, w: f.pinBox.w, h: f.pinBox.h },
-          pill: f.pill,
-        });
+  if (!opts.keepWireRoom && circuits.regions.length) {
+    let anyGrew = false;
+    const mergedGaps: number[] = [];
+    let maxOuterLeft = 0;
+    let maxOuterRight = 0;
+    for (const region of circuits.regions) {
+      const rs = regionSpacing.get(region.instanceKey)!;
+      const regionFrames = frames.filter((f) => f.regionKey === region.instanceKey && f.pinBox && f.id);
+      if (!regionFrames.length) continue;
+      const ports = new Map<string, WirePort>();
+      const pills: { x: number; y: number; w: number; h: number }[] = [];
+      for (const f of regionFrames) {
+        pills.push(f.pill);
+        const bx = f.pill.x + (f.pill.w - f.pinBox!.w) / 2;
+        const by = f.pill.y + f.pill.h - f.pinBox!.h - PIN_BOX_PAD;
+        for (const p of f.pinBox!.pins) {
+          const anchor = `${f.id}.${p.name}`;
+          if (ports.has(anchor)) continue;
+          ports.set(anchor, {
+            anchor,
+            x: bx + p.port.x,
+            y: by + p.port.y,
+            side: p.side,
+            cell: { x: bx + p.x, y: by + p.y, w: p.w, h: p.h },
+            grid: { x: bx, y: by, w: f.pinBox!.w, h: f.pinBox!.h },
+            pill: f.pill,
+          });
+        }
       }
+      const room = pinWireRoom(region.wires, ports, pills);
+      let bandAdded = false;
+      for (const f of regionFrames) {
+        const hit = room.around.find((a) => a.x === f.pill.x && a.y === f.pill.y && a.w === f.pill.w && a.h === f.pill.h);
+        if (hit && (hit.top || hit.bottom)) {
+          bandOf.set(f.key, { top: hit.top, bottom: hit.bottom });
+          bandAdded = true;
+        }
+      }
+      const leftOf = new Map<number, number>();
+      for (const f of regionFrames) {
+        const x = Math.round(f.pill.x);
+        const prev = leftOf.get(f.col);
+        if (prev === undefined || x < prev) leftOf.set(f.col, x);
+      }
+      const lefts = [...new Set(regionFrames.map((f) => Math.round(f.pill.x)))].sort((a, b) => a - b);
+      const next: number[] = [];
+      for (const [col, x] of leftOf) {
+        const at = lefts.indexOf(x);
+        const need = at < 0 ? 0 : room.columnGap[at] ?? 0;
+        const rel = col - rs.baseCol;
+        if (need > 0 && rel >= 0) next[rel] = Math.max(next[rel] ?? 0, need);
+      }
+      const grew = next.some((g, i) => g > (rs.colGaps[i] ?? 0)) || room.outerLeft > rs.outerLeft || room.outerRight > rs.outerRight || bandAdded;
+      rs.colGaps = next;
+      rs.outerLeft = room.outerLeft;
+      rs.outerRight = room.outerRight;
+      if (grew) anyGrew = true;
+      for (let i = 0; i < next.length; i++) mergedGaps[rs.baseCol + i] = Math.max(mergedGaps[rs.baseCol + i] ?? 0, next[i] ?? 0);
+      maxOuterLeft = Math.max(maxOuterLeft, room.outerLeft);
+      maxOuterRight = Math.max(maxOuterRight, room.outerRight);
     }
-    const room = pinWireRoom(pinWires(doc), ports, pills);
-    for (const f of frames) {
-      const hit = room.around.find((a) => a.x === f.pill.x && a.y === f.pill.y && a.w === f.pill.w && a.h === f.pill.h);
-      if (hit && (hit.top || hit.bottom)) bandOf.set(f.key, { top: hit.top, bottom: hit.bottom });
-    }
-    // Each column opens only for the wires in the gap on its right. A quiet
-    // column keeps the ordinary step, even when another gap is busy.
-    const leftOf = new Map<number, number>();
-    for (const f of frames) {
-      if (!f.pinBox || !f.id) continue;
-      const x = Math.round(f.pill.x);
-      const prev = leftOf.get(f.col);
-      if (prev === undefined || x < prev) leftOf.set(f.col, x);
-    }
-    const lefts = [...new Set(frames.filter((f) => f.pinBox && f.id).map((f) => Math.round(f.pill.x)))].sort((a, b) => a - b);
-    const next: number[] = [];
-    for (const [col, x] of leftOf) {
-      const at = lefts.indexOf(x);
-      const need = at < 0 ? 0 : room.columnGap[at] ?? 0;
-      if (need > 0) next[col] = Math.max(next[col] ?? 0, need);
-    }
-    const grew = next.some((g, i) => g > (colGaps[i] ?? 0)) || room.outerLeft > wireLeft || room.outerRight > wireRight || bandOf.size > 0;
-    colGaps = next;
-    wireLeft = room.outerLeft;
-    wireRight = room.outerRight;
-    if (grew) packAt(columnLeft());
+    colGaps = mergedGaps;
+    wireLeft = maxOuterLeft;
+    wireRight = maxOuterRight;
+    if (anyGrew) packAt(columnLeft());
   }
 
-  // A wider pill can reach a later column of the row above. Only the columns
-  // between those two pills open. A quiet column stays put.
+  // Per-region column-overlap widening: wider pills only widen columns within their own circuit region.
   if (pinsPresent) {
-    const extra: number[] = [];
-    for (let i = 0; i < frames.length; i++) {
-      const a = frames[i]!;
-      for (let j = i + 1; j < frames.length; j++) {
-        const b = frames[j]!;
-        const span = Math.abs(a.col - b.col);
-        if (span < 1) continue;
-        const overlap = Math.min(a.pill.x + a.pill.w, b.pill.x + b.pill.w) - Math.max(a.pill.x, b.pill.x);
-        if (overlap <= 0.5) continue;
-        const add = Math.ceil(overlap / span);
-        const leftCol = Math.min(a.col, b.col);
-        for (let c = leftCol; c < leftCol + span; c++) extra[c] = Math.max(extra[c] ?? 0, add);
+    let anyBumped = false;
+    for (const region of circuits.regions) {
+      const rs = regionSpacing.get(region.instanceKey)!;
+      const rFrames = frames.filter((f) => f.regionKey === region.instanceKey);
+      const extra: number[] = [];
+      for (let i = 0; i < rFrames.length; i++) {
+        const a = rFrames[i]!;
+        for (let j = i + 1; j < rFrames.length; j++) {
+          const b = rFrames[j]!;
+          const span = Math.abs(a.col - b.col);
+          if (span < 1) continue;
+          const overlap = Math.min(a.pill.x + a.pill.w, b.pill.x + b.pill.w) - Math.max(a.pill.x, b.pill.x);
+          if (overlap <= 0.5) continue;
+          const add = Math.ceil(overlap / span);
+          const leftCol = Math.min(a.col, b.col);
+          for (let c = leftCol; c < leftCol + span; c++) {
+            const rel = c - rs.baseCol;
+            if (rel >= 0) extra[rel] = Math.max(extra[rel] ?? 0, add);
+          }
+        }
+      }
+      for (let rel = 0; rel < extra.length; rel++) {
+        if (!extra[rel]) continue;
+        rs.colGaps[rel] = Math.max(rs.colGaps[rel] ?? 0, gapX) + extra[rel]!;
+        anyBumped = true;
       }
     }
-    let bumped = false;
-    for (let c = 0; c < extra.length; c++) {
-      if (!extra[c]) continue;
-      colGaps[c] = Math.max(colGaps[c] ?? 0, gapX) + extra[c]!;
-      bumped = true;
-    }
-    if (bumped) packAt(columnLeft());
+    if (anyBumped) packAt(columnLeft());
   }
 
   let maxX = margin;
@@ -6913,8 +7035,10 @@ export function createMapView(
   /** A toggled branch with no boards, and no pin board above it, can patch. */
   function plainFoldBranch(keys: readonly string[]): boolean {
     const doc = getDoc();
+    const circuits = indexCircuitRegions(doc);
+    if (!circuits.regions.length) return true;
     const hasPin = (n: OutlineNode): boolean => {
-      if (n.tags && nodePinBox(n, doc)) return true;
+      if (circuits.boardFor(n)) return true;
       for (const c of n.children || []) if (hasPin(c)) return true;
       return false;
     };
@@ -6924,7 +7048,7 @@ export function createMapView(
       if (hasPin(n)) return false;
       let parent = parentOf(doc.nodes, n.sessionKey);
       while (parent) {
-        if (parent.tags && nodePinBox(parent, doc)) return false;
+        if (circuits.boardFor(parent)) return false;
         parent = parentOf(doc.nodes, parent.sessionKey) ?? null;
       }
     }
@@ -7121,6 +7245,7 @@ export function createMapView(
     // A circuit does not draw its own outline. A cloud on the parent is the
     // boundary, and only when that parent has one.
     const circuitSvg = '';
+    const paintCircuits = indexCircuitRegions(doc);
     const pinSeats = new Map<string, Set<'top' | 'pad' | 'bottom'>>();
     for (const rec of readNetRecords(doc)) {
       for (const pin of rec.pins) {
@@ -7281,7 +7406,8 @@ export function createMapView(
               return wrapped;
             })
             .join('');
-          return `<g class="${cls}" id="${esc(mapNodeDomId(domPrefix, key))}" data-id="${esc(toRef(key))}" data-sid="${esc(key)}" data-text-w="${textW}"
+          const circuitRegion = paintCircuits.regionFor(n);
+          return `<g class="${cls}" id="${esc(mapNodeDomId(domPrefix, key))}" data-id="${esc(toRef(key))}" data-sid="${esc(key)}" data-text-w="${textW}"${circuitRegion ? ` data-circuit-region="${esc(circuitRegion.instanceKey)}"` : ''}
       role="treeitem" aria-selected="${focused ? 'true' : 'false'}" aria-current="${focused ? 'true' : 'false'}" aria-label="${esc(timeLeaf ? timeLeafAriaLabel(timeLeaf, label) : label)}${colourName ? `, ${colourLabel(colourName, paletteName).toLowerCase()}` : ''}${task != null ? (task === 'done' ? ', task done' : task === 'pending' ? ', task pending' : task === 'moved' ? ', task moved' : ', task open') : ''}${foldable ? (col ? `, collapsed, ${foldCountLabel(hiddenCount)}` : ', expanded') : ''}${showMore ? ', more text available' : ''}${showLess ? ', showing full body' : ''}"
       ${foldable ? `aria-expanded="${col ? 'false' : 'true'}" aria-haspopup="menu"` : ''}${levelMenu && levelMenu.id === key ? ' data-level-open="true"' : ''}>
       <title>${esc(tip)}</title>
@@ -7296,7 +7422,7 @@ export function createMapView(
       ${foldChrome}
       ${foldHit}
       ${thumb ? thumbSvg(key, thumb, x, y, boxW) : ''}
-      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: n.writtenId ? pinWarningsFor(n.writtenId, readDataFields(doc), doc) : [], seats: pinSeats }) : ''}
+      ${pinBox ? pinBoxSvg(pinBox, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD, { owner: n.writtenId, hot: pinHot, warnings: circuitRegion && n.writtenId ? regionWarningsFor(circuitRegion, n.writtenId) : [], seats: pinSeats }) : ''}
       ${pinBox && n.writtenId ? pinPortsMarkup(pinBox, n.writtenId, x + (boxW - pinBox.w) / 2, y + h - pinBox.h - PIN_BOX_PAD) : ''}
       ${timeLeaf || pinBox ? '' : thumb ? (imagesEditable() && focused ? thumbFrameSvg(x, y, boxW, h, textW) : '') : widthGripSvg(boxRight, y, h, textW, widthShown)}
     </g>`;
@@ -7373,7 +7499,7 @@ export function createMapView(
       }
       for (const key of rebuild) nodeEl(key)?.remove();
       const fresh = nodes.filter((n) => rebuild.has(n.key));
-      insertSvgHtml(viewport, renderNodes(fresh), viewport.querySelector('.map-pin-buses, .map-pin-wires'));
+      insertSvgHtml(viewport, renderNodes(fresh), viewport.querySelector('.map-circuit-wires, .map-pin-buses, .map-pin-wires'));
       for (const n of fresh) {
         drawnAt.set(n.key, { x: n.pos.x, y: n.pos.y, w: n.w, h: n.h });
         const g = nodeEl(n.key) as SVGGElement | null;
@@ -7408,7 +7534,7 @@ export function createMapView(
       const bg = viewport.querySelector('rect');
       insertSvgHtml(viewport, cloudItems.sort((a, b) => a.depth - b.depth).map((c) => c.svg).join(''), bg?.nextElementSibling ?? null);
       const shiftOn = Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5;
-      for (const sel of ['.map-circuit-canvas', '.map-pin-buses', '.map-pin-wires', '.map-pin-wire-hits']) {
+      for (const sel of ['.map-circuit-canvas', '.map-circuit-wires', '.map-pin-buses', '.map-pin-wires', '.map-pin-wire-hits']) {
         viewport.querySelectorAll(sel).forEach((el) => {
           if (shiftOn) el.setAttribute('transform', `translate(${dx} ${dy})`);
           else el.removeAttribute('transform');
@@ -7496,11 +7622,14 @@ export function createMapView(
       </g>
     </svg>`;
     const viewport = host.querySelector('#mapViewport');
-    const wires = viewport ? wireLayerSvg(host.querySelector('svg.map-svg')!, doc) : '';
+    const wires = viewport ? wireLayerSvg(host.querySelector('svg.map-svg')!, paintCircuits.regions) : '';
     if (viewport && wires) viewport.insertAdjacentHTML('beforeend', wires);
-    const wireHits = viewport?.querySelector('.map-pin-wire-hits');
     const firstNode = viewport?.querySelector('.map-node, .map-edge');
-    if (wireHits && firstNode) firstNode.parentElement!.insertBefore(wireHits, firstNode);
+    if (firstNode) {
+      for (const wireHits of viewport?.querySelectorAll('.map-pin-wire-hits') ?? []) {
+        firstNode.parentElement!.insertBefore(wireHits, firstNode);
+      }
+    }
     applyPinLabelContrast(host);
     if (!netUi) {
       netUi = attachNetUi({
@@ -8797,7 +8926,7 @@ export function createMapView(
       const click = primaryClick({ pointerType: type, button: e.button, coarse });
       const finger = click.onLift;
       const onControl = !!target?.closest?.(
-        '.map-fold-hit, .map-fold-indicator, .map-task-hit, .map-task-glyph, .map-body-more-hit, .map-thread-hit, .map-note-link-hit, .map-jump-hit, .map-link-hit',
+        '.map-fold-hit, .map-fold-indicator, .map-task-hit, .map-task-glyph, .map-body-more-hit, .map-thread-hit, .map-note-link-hit, .map-jump-hit, .map-link-hit, .map-pin-wire-hit, .map-pin',
       );
       const edge = onControl ? null : rightEdgeKey(e.clientX, e.clientY, finger ? 28 : 18);
       if (edge && (widthDrag || edgeArm) && (widthDrag ?? edgeArm)!.pointerId !== e.pointerId) releaseWidthGesture();

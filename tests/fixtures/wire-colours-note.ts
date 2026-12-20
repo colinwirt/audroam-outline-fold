@@ -5,7 +5,7 @@
  */
 export function wireColoursNote(): string {
   return [
-    '- Colour bench <id:cb>',
+    '- Colour bench <circuit:cb> <id:cb>',
     '  - Supply <p:5v@e,3v3@e,gnd@e> <id:psu>',
     '  - Controller <p:5v@w,3v3@w,gnd@w,sig_a@e,sig_b@e,sig_c@e,sig_d@e,sig_e@e,sig_f@e,spare@s> <id:ctl>',
     '  - Sensor A <p:vcc@w,gnd@w,out@e> <id:sa>',

@@ -5,7 +5,7 @@ import { pillSize, PIN_BOX_PAD } from '../src/mapView.js';
 import { nodePinBox } from '../src/pinout.js';
 
 const BOARD = [
-  '- Kestrel Mini <p:vin=v1@n,gnd=g1..2@s,d0..3@e,a0..a1@w> <a:km1>',
+  '- Kestrel Mini <circuit> <p:vin=v1@n,gnd=g1..2@s,d0..3@e,a0..a1@w> <a:km1>',
   '  - d0 <r:led1>',
   '- Status LED <a:led1>',
   '- Probe <r:km1.d2>',

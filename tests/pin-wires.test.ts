@@ -6,7 +6,7 @@ import { nodePinBox, pinAnchors, pinBoxSvg, pinFaceBody, setPinFace } from '../s
 import { retargetPinAnchor, setDataField } from '../src/netEdits.js';
 
 const RIG = [
-  '- Rig',
+  '- Rig <circuit>',
   '  - Supply <p:out@e,gnd@e> <a:ps1>',
   '    - out <r:lamp1.a>',
   '  - Lamp <p:a@w,b@e> <a:lamp1>',
@@ -79,7 +79,7 @@ describe('pin wires', () => {
 });
 
 const BUS_RIG = [
-  '- Bus rig',
+  '- Bus rig <circuit>',
   '  - Strip <p:gnd@A1,gnd2@A2,vcc@H1,tx@D1> <a:5bus1>',
   '  - Module <p:gnd@A2_,hv@C3> <a:fmod1>',
   '',
@@ -117,7 +117,7 @@ describe('bus nets and grid faces', () => {
 
   it('warns for invalid bus ranges and conflicting nets on one face', () => {
     const doc = parse([
-      '- H <p:a@A1,b@A2> <a:h1>',
+      '- H <circuit> <p:a@A1,b@A2> <a:h1>',
       '',
       '--- data ---',
       'h1/grid: 2x2',
@@ -137,7 +137,7 @@ describe('bus nets and grid faces', () => {
 
   it('lets a through header keep one bus and a wire on each face', () => {
     const text = [
-      '- Board',
+      '- Board <circuit>',
       '  - Header <p:5v_in@A1,v1@B1,v3@C1> <a:hdr>',
       '  - Supply <p:out@e> <a:psu>',
       '  - Load <p:in@w> <a:load>',
@@ -176,7 +176,7 @@ describe('bus nets and grid faces', () => {
 
   it('keeps a through pin on its wire when the bus takes the same pin', () => {
     const doc = parse([
-      '- Board',
+      '- Board <circuit>',
       '  - Header <p:5v_in@A1,v1@B1> <a:hdr>',
       '',
       '--- data ---',
@@ -195,7 +195,7 @@ describe('bus nets and grid faces', () => {
 
 
 const CHAIN = [
-  '- Bench',
+  '- Bench <circuit>',
   '  - Source <p:out@e,gnd@e> <a:src1>',
   '    - Filter <p:in@w,out@e,gnd@s> <a:flt1>',
   '      - out <r:load1.in>',
@@ -484,7 +484,7 @@ describe('a pin under a caption leaves beside the pill', () => {
 
 describe('pin outlet, bus and colour name', () => {
   const note = [
-    '- Board',
+    '- Board <circuit>',
     '  - Strip <p:gnd@A1,tx@A2> <a:brd>',
     '',
     '--- data ---',

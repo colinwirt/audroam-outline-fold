@@ -145,6 +145,12 @@ function formatTrailingSpans(
     parts.push(k && canonTag(k).replace(/^<style:/, '<font:') === plain ? k : plain);
   }
   if (node.cloud) parts.push(node.cloud === 'default' ? '<cloud>' : `<cloud:${node.cloud}>`);
+  if (node.circuit !== undefined) {
+    const fallback = node.circuit ? `<circuit:${node.circuit}>` : '<circuit>';
+    const keptTag = node.circuitTag;
+    const matches = keptTag ? /^<\s*(circuit|cct)(?:\s*:\s*([A-Za-z0-9_.-]+))?\s*>$/i.exec(keptTag) : null;
+    parts.push(matches && (matches[2] ?? '') === node.circuit ? keptTag! : fallback);
+  }
   if (node.img) parts.push(`<img:${node.img}>`);
   // The id goes back in the tag it was written with (`writtenIdTag`); a minted id is `<id:>`.
   if (node.writtenId) parts.push(spelledTag(kept?.id, `<${node.writtenIdTag === 'a' ? 'a' : 'id'}:${node.writtenId}>`));

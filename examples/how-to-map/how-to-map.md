@@ -22,7 +22,7 @@
       - A small dot marks the first pin as pin 1
       - Pins past the last cell are hidden, with a grid-full warning
       - @edge applies only when the part has no grid
-    - Prototype board <p:gnd1@A1,gnd2@A2,gnd3@A3,gnd4@A4,v5,v33,sda,scl,rst@H4> <id:pb1>
+    - Prototype board <circuit:proto> <p:gnd1@A1,gnd2@A2,gnd3@A3,gnd4@A4,v5,v33,sda,scl,rst@H4> <id:pb1>
       - pb1/grid: 8x4 is eight columns by four rows
       - @A2 puts a pin in column A, row 2, the way a stripboard is marked
       - Columns are letters (A to Z, then AA) and rows count from 1

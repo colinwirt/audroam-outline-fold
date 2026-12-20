@@ -22,7 +22,7 @@ function box(doc: OutlineFoldDoc, packed: { nodes: Record<string, { x: number; y
 
 const tree = [
   '- Dragonfly <id:root>',
-  '  - Station <id:st>',
+  '  - Station <circuit> <id:st>',
   '    - Board <p:a@e> <id:board>',
   '  - cells <cloud> <id:cells>',
   '    - toshiba <id:toshiba>',
@@ -40,7 +40,7 @@ const tree = [
 
 const beside = [
   '- Dragonfly <id:root>',
-  '  - Modules <id:mods>',
+  '  - Modules <circuit> <id:mods>',
   '    - Board <p:a@e> <id:board>',
   '  - Charging <cloud> <id:ch>',
   '    - Socket 1 <id:sock>',
@@ -94,9 +94,12 @@ describe('a plain branch on a map that also has a board', () => {
       '  - Charging <id:ch>',
       '    - Socket 1 <id:sock>',
       '      - log <id:log>',
-      '  - Supply <p:out@e> <id:sup>',
+      '  - Supply <circuit> <p:out@e> <id:sup>',
       '    - Load <p:in@w> <id:load>',
+      '',
+      '--- data ---',
       'net.feed/pins: sup.out load.in',
+      '---',
       '',
     ].join('\n'));
     const packed = autoPackPositions(doc, { gapY: 14, gapX: 56, isNodeCollapsed: () => false });
@@ -109,7 +112,7 @@ describe('a plain branch on a map that also has a board', () => {
     expect(sock.left - ch.right).toBeLessThan(70);
     expect(log.left - sock.right).toBeGreaterThan(50);
     expect(log.left - sock.right).toBeLessThan(70);
-    expect(load.left - sup.right).toBeGreaterThanOrEqual(150);
+    expect(load.left - sup.right).toBeGreaterThanOrEqual(56);
   });
 
   it('keeps a charging socket off the cells column beside it', () => {

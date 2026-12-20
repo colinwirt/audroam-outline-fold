@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createMapView, parse } from '../src/index.js';
 
 const note = [
-  '- Bench <id:bench>',
+  '- Bench <circuit> <id:bench>',
   '  - Constant Current / Constant Voltage 5.00V 0.100A <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <id:sup>',
   '    - 5V Bus <p:gnd1,gnd2,gnd3,gnd_in,5v,gnd4> <id:bus>',
   '',
@@ -67,7 +67,7 @@ describe('gnd_out outlet', () => {
 
   it('auto into an inset bus pin steps in the gap and stays on that row', () => {
     const bus = [
-      '- Bench <id:bench>',
+      '- Bench <circuit> <id:bench>',
       '  - Constant Current / Constant Voltage 5.00V 0.100A <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <id:sup>',
       '    - 5V Bus <p:gnd1,gnd_in,5v_in,v1,-,-,-,-,gnd2,-,-,v2,-,-,-,-,gnd3,gnd4,v4,v3,pt1,pt2,pt3,pt4> <id:bus>',
       '',
@@ -100,7 +100,7 @@ describe('gnd_out outlet', () => {
 
   it('the cathode wire stays on k and does not ride across g_a or yellow_a', () => {
     const note = [
-      '- Dragonfly',
+      '- Dragonfly <circuit>',
       '  - Molex male <p:12,gnd_12,gnd_5,5>',
       '  - Green LED <p:a,k> <a:l1>',
       '    - Board <p:g_a@w,g_k@w,yellow_a,yellow_k> <a:landing_b1>',

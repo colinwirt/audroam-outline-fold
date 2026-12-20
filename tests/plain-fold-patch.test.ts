@@ -48,9 +48,10 @@ const tree = [
   '- Notes <id:n>',
   '  - one <id:one>',
   '    - deep',
-  '- Power <p:v@e> <id:p>',
-  '  - cap',
-  '- Load <p:in@w> <id:l>',
+  '- Bench <circuit> <id:b>',
+  '  - Power <p:v@e> <id:p>',
+  '    - cap',
+  '  - Load <p:in@w> <id:l>',
   '',
   '--- data ---',
   'net.a/colour: red',
@@ -89,7 +90,7 @@ describe('a fold of a branch with no boards', () => {
   it('still redraws when the folded node is a board', () => {
     const { note, mv, host } = mount(tree);
     const wire = host.querySelector('.map-pin-wire');
-    const power = note.root().nodes.find((n) => n.writtenId === 'p')!;
+    const power = note.root().nodes.find((n) => n.writtenId === 'b')!.children!.find((n) => n.writtenId === 'p')!;
     expect(mv.fold(power.sessionKey)).toBe(true);
     expect(host.querySelector('.map-pin-wire')).not.toBe(wire);
   });

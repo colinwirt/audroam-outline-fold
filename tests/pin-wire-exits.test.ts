@@ -93,7 +93,8 @@ describe('strict route for pins on a box edge', () => {
       expect(Math.min(...p.map((q) => q.y)), net).toBeGreaterThan(board.y - 40);
       const gapX = p.filter((q) => q.x > board.x + board.w && q.x < led.x).map((q) => q.x);
       expect(gapX.length, net).toBeGreaterThan(0);
-      expect(Math.min(...gapX), net).toBeLessThanOrEqual(board.x + board.w + 8 + 16);
+      expect(Math.min(...gapX), net).toBeGreaterThanOrEqual(board.x + board.w + 8);
+      expect(Math.max(...gapX), net).toBeLessThanOrEqual(led.x - 8);
       lanes.push(Math.min(...gapX));
     }
     expect(Math.abs(lanes[0]! - lanes[1]!)).toBeGreaterThanOrEqual(16);

@@ -13,7 +13,7 @@ const HOP_REF = new RegExp(`#id:(${ID_CHARS})|<\\s*r\\s*:\\s*(${ID_CHARS})\\s*>`
  * parse: whitespace around the colon and just inside the brackets (`< kind : doc >`).
  */
 const STRAY_TAG =
-  /[ \t]*<(?:\s*(?:id|a|t|r|action|thread|kind|enc|db)\s*:[^>\n]*|private|encrypted)>/gi;
+  /[ \t]*<(?:\s*(?:id|a|t|r|action|thread|kind|enc|db|circuit|cct)\s*:[^>\n]*|\s*(?:private|encrypted|circuit|cct)\s*)>/gi;
 
 /** Inline code (`…`) is literal, as in parse: no tag or `#id:` inside it is touched. */
 const CODE_SPAN = /`[^`\n]+`/g;

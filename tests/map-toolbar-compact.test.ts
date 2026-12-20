@@ -16,8 +16,9 @@ const PLAIN_NOTE = [
 ].join('\n');
 
 const CIRCUIT_NOTE = [
-  '- MCU <p:3V3,GND> <id:mcu>',
-  '- Sensor <p:VCC,GND> <id:sen>',
+  '- Rig <circuit>',
+  '  - MCU <p:3V3,GND> <id:mcu>',
+  '  - Sensor <p:VCC,GND> <id:sen>',
   '',
   '--- data ---',
   'net.pwr: mcu.3V3, sen.VCC',

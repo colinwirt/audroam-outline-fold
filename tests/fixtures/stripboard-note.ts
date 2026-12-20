@@ -5,7 +5,7 @@
  * lists, and 5v and 3v3 are separate nets.
  */
 export const STRIPBOARD_COMPONENTS = [
-  '- Stripboard bench <id:sbn>',
+  '- Stripboard bench <circuit:sbn> <id:sbn>',
   '  - Prototype board <p:gnd1@A1,gnd2@A2,gnd3@A3,gnd4@A4,v5,v33,sda,scl,tx,rx,d1,d2,rst@H4> <id:sb>',
   '  - USB serial adapter <p:5v@n,tx@e,rx@e,gnd@s> <id:usb>',
   '  - Sensor board <p:vcc@w,sda@e,scl@e,gnd@s> <id:sens>',
@@ -50,7 +50,7 @@ export function stripboardNote(): string {
  * last column, an address past the last row, and a range that wraps onto the next row.
  */
 export const ADDRESS_FAULTS_NOTE = [
-  '- Fault board',
+  '- Fault board <circuit:fb>',
   '  - Clash <p:a@B2,b@B2,c,d@A1> <id:clash>',
   '  - Outside <p:e@E1,f@A9,g@C3,h> <id:out>',
   '  - Rail <p:s1..6@C1,t> <id:rail>',

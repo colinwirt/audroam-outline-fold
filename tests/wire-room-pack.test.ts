@@ -20,7 +20,7 @@ function height(doc: OutlineFoldDoc, id: string): number {
 }
 
 const note = [
-  '- Bench <id:bench>',
+  '- Bench <circuit> <id:bench>',
   '  - Bus <p:a@s,b@s,c@s> <id:bus>',
   '  - Esp <p:a@n,b@n,c@n> <id:esp>',
   '',
@@ -36,7 +36,7 @@ const note = [
 
 describe('a wire over a tall column', () => {
   it('does not pad every board by the distance up to that wire', () => {
-    const lines = ['- Source <p:out@e> <id:src>'];
+    const lines = ['- Source <circuit> <p:out@e> <id:src>'];
     for (let i = 0; i < 8; i++) lines.push(`  - Board ${i} <p:in@w> <id:b${i}>`);
     lines.push('  - Far <id:far>', '    - Sink <p:in@w> <id:sink>', '', '--- data ---', 'net.n/colour: red', 'net.n/pins: src.out sink.in', '---', '');
     const doc = parse(lines.join('\n'));

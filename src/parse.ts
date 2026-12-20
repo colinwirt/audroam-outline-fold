@@ -79,6 +79,8 @@ const ID_TRAILING = ID_RE.trailing;
 /** 0.5.21: `<img:key>` thumbnail asset key at the line end. */
 const IMG_TRAILING = /\s*<img:([A-Za-z0-9][A-Za-z0-9_-]*)>$/i;
 const CLOUD_TRAILING = /\s*<cloud(?::([a-z][a-z0-9-]*))?>$/i;
+/** Circuit plugin region root: `<circuit:ID>`, `<cct:ID>`, `<circuit>`, or `<cct>`. */
+const CIRCUIT_TRAILING = /\s*<\s*(circuit|cct)(?:\s*:\s*([A-Za-z0-9_.-]+))?\s*>\s*$/i;
 /** 0.5.19 (Q12): `<color:name>` / `<colour:name>` with a palette name (never hex). */
 const COLOR_TRAILING = new RegExp(`\\s*<\\s*colou?r\\s*:\\s*(${[...NODE_COLOURS, ...Object.keys(COLOUR_ALIASES)].join('|')})\\s*(?::\\s*(fill)\\s*)?>\\s*$`, 'i');
 /** `<font:code>` / `<style:code>`. `text` and `none` stop a code format inherited from a parent. `auto` clears an own value and follows the parent. */
@@ -279,6 +281,8 @@ function parseTitleAndMeta(
   movedTo?: string;
   icon?: string;
   cloud?: string;
+  circuit?: string;
+  circuitTag?: string;
   img?: string;
   color?: string;
   colorFill?: true;
@@ -336,6 +340,8 @@ function parseTitleAndMeta(
   // 0.5.18 (EP-1): one leading icon after the task marker, before the title.
   let icon: string | undefined;
   let cloud: string | undefined;
+  let circuit: string | undefined;
+  let circuitTag: string | undefined;
   let img: string | undefined;
   let color: string | undefined;
   let colorFill: true | undefined;
@@ -599,6 +605,15 @@ function parseTitleAndMeta(
       continue;
     }
 
+    m = rest.match(CIRCUIT_TRAILING);
+    if (m) {
+      circuit = m[2] ?? '';
+      circuitTag = m[0].trim();
+      rest = rest.slice(0, rest.length - m[0].length).trimEnd();
+      progressed = true;
+      continue;
+    }
+
     m = rest.match(ID_TRAILING);
     if (m) {
       idTag = m[1] as 'id' | 'a';
@@ -672,6 +687,8 @@ function parseTitleAndMeta(
     movedTo,
     icon,
     cloud,
+    circuit,
+    circuitTag,
     img,
     color,
     colorFill,
@@ -805,6 +822,10 @@ export function parse(text: string, opts?: ParseOptions): OutlineFoldDoc {
     if (meta.task === 'moved' && meta.movedTo) node.movedTo = meta.movedTo;
     if (meta.icon) node.icon = meta.icon;
     if (meta.cloud) node.cloud = meta.cloud;
+    if (meta.circuit !== undefined) {
+      node.circuit = meta.circuit;
+      if (meta.circuitTag) node.circuitTag = meta.circuitTag;
+    }
     if (meta.img) node.img = meta.img;
     if (meta.color) node.color = meta.color;
     if (meta.color && meta.colorFill) node.colorFill = true;

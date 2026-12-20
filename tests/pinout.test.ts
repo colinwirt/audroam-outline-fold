@@ -16,7 +16,7 @@ import { defaultTagRegistry } from '../src/defaultTags.js';
 
 /** An invented board: the Kestrel Mini, a made-up 16-pin dev board. */
 const KESTREL = [
-  '- Bench rig',
+  '- Bench rig <circuit>',
   '  - Kestrel Mini <p:vin=v1@n,3v3=v2@n,gnd=g1..2@s,d0..3@e,a0..a1@w> <kind:doc> <a:km1>',
   '    - d0 <r:led1>',
   '    - a0',
@@ -67,7 +67,7 @@ describe('<p:> grammar', () => {
     const doc = parse(KESTREL);
     const km = doc.nodes[0]!.children![0]!;
     expect(tagSummaries(defaultTagRegistry, km, doc)).toEqual([{ tag: 'p', text: '10 pins' }]);
-    const bus = parse('- 3.3V Bus <p:passthrough=p1..4@n,gnd=g1@s> <a:3bus1>\n');
+    const bus = parse('- 3.3V Bus <circuit> <p:passthrough=p1..4@n,gnd=g1@s> <a:3bus1>\n');
     expect(tagSummaries(defaultTagRegistry, bus.nodes[0]!, bus)).toEqual([{ tag: 'p', text: '5 pins: passthrough 4 · gnd' }]);
   });
 });
@@ -91,7 +91,7 @@ describe('<p:> in a note', () => {
   });
 
   it('a written anchor wins over a derived one, with a warning', () => {
-    const doc = parse('- Board <p:d1..2> <a:u1>\n- Pad <a:u1.d1>\n');
+    const doc = parse('- Bench <circuit>\n  - Board <p:d1..2> <a:u1>\n  - Pad <a:u1.d1>\n');
     expect(pinAnchors(doc).has('u1.d1')).toBe(false);
     expect(pinAnchors(doc).has('u1.d2')).toBe(true);
     expect(pinoutDiagnostics(doc).map((d) => d.code)).toEqual(['derived-anchor-shadowed']);
@@ -219,7 +219,7 @@ describe('grid headers and blank cells', () => {
   });
 
   it('blank cells are not counted, anchored or jumped to, and the tag is written back as written', () => {
-    const text = ['- Carrier <p:a1,-,a3,-,b1,b2> <a:car1>', '  - - <r:led1>', '', '--- data ---', 'car1/grid: 2x3', '---', ''].join('\n');
+    const text = ['- Carrier <circuit> <p:a1,-,a3,-,b1,b2> <a:car1>', '  - - <r:led1>', '', '--- data ---', 'car1/grid: 2x3', '---', ''].join('\n');
     const doc = parse(text);
     const car = doc.nodes[0]!;
     expect(serialize(doc)).toBe(text);
@@ -248,7 +248,7 @@ describe('grid headers and blank cells', () => {
     const svg = pinBoxSvg(box, 0, 0);
     expect(svg.match(/class="map-pin-blank"/g)).toHaveLength(2);
     expect(svg).not.toContain('data-pin="-"');
-    const text = '- Header <p:a@w,-@e,b@s> <a:h1>\n';
+    const text = '- Header <circuit> <p:a@w,-@e,b@s> <a:h1>\n';
     const doc = parse(text);
     expect(serialize(doc)).toBe(text);
     expect([...pinAnchors(doc).keys()]).toEqual(['h1.a', 'h1.b']);

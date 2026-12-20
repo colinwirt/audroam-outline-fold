@@ -187,7 +187,7 @@ it('a mouse click just after a touch is not the second half of a double-click', 
   expect(mv.cam.k).toBe(before);
 });
 
-const PINS = '- Green <p:a@e> <id:green>\n- Board <p:k@w> <id:board>\n';
+const PINS = '- Rig <circuit>\n  - Green <p:a@e> <id:green>\n  - Board <p:k@w> <id:board>\n';
 
 function pinEl(host: HTMLElement, anchor: string): Element {
   const pin = host.querySelector('.map-pin[data-pin-anchor="' + anchor + '"]');

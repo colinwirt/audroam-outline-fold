@@ -1,5 +1,6 @@
 import type { OutlineFoldDoc } from './types.js';
 import { nodePinout, pinAnchors } from './pinout.js';
+import { sliceCircuitRegions } from './circuitRegion.js';
 import { readDataFields } from './dataBlock.js';
 import { readBuses, throughPinAnchors, wireStroke } from './pinWires.js';
 import {
@@ -57,10 +58,7 @@ export interface NetUi {
 }
 
 export function docHasCircuit(doc: OutlineFoldDoc): boolean {
-  if (pinAnchors(doc).size > 0) return true;
-  if (readNetRecords(doc).length > 0) return true;
-  if (readBuses(readDataFields(doc)).length > 0) return true;
-  return false;
+  return sliceCircuitRegions(doc).length > 0;
 }
 
 const WIRES_TRACE_SVG =

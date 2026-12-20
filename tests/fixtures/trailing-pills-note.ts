@@ -44,7 +44,7 @@ export interface TrailingPillsNote {
 
 export function trailingPillsNote(ctLines = 400): TrailingPillsNote {
   const outline = [
-    '- Bench rig <id:rig>',
+    '- Bench rig <circuit:rig> <id:rig>',
     '  - Supply <p:v_out@e,gnd@e> <id:sup>',
     '  - Regulator <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <a:reg>',
     '  - Logger notes <enc:k1> <id:vault>',

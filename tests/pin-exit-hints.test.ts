@@ -7,7 +7,7 @@ type Rect = { x: number; y: number; w: number; h: number };
 type Pt = { x: number; y: number };
 
 const NOTE = (exit?: string) => [
-  '- Bench',
+  '- Bench <circuit>',
   '  - Regulator <p:vin@w,vout@e> <id:rg>',
   '  - Shifter <p:hv@A1,lv@B1> <id:sh>',
   '',

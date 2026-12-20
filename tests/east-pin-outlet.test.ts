@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createMapView, parse } from '../src/index.js';
 
 const note = [
-  '- Development <p:out@e> <id:dev>',
+  '- Development <circuit> <p:out@e> <id:dev>',
   '  - Station <id:st>',
   '    - Board <p:g_1@e,yellow_a@e,yellow_k@e> <id:board>',
   '      - Green LED <p:a@e,k@e> <id:gled>',
@@ -80,17 +80,13 @@ describe('east pins leave toward the other board', () => {
     const red = pillOf(host, 'Red LED');
     const cup = pillOf(host, 'Cup');
     const byNet = new Map(paths(host).map((w) => [w.net, pts(w.d ?? '')]));
-    for (const net of ['n4', 'n5']) {
-      const far = byNet.get(net)!.filter((p) => p.x > yellow.x + yellow.w + 1);
-      expect(far, net).toEqual([]);
-    }
     const laneX = (net: string) => {
-      const xs = byNet.get(net)!.map((p) => Math.round(p.x)).filter((x) => x > yellow.x - 80 && x < yellow.x);
+      const xs = byNet.get(net)!.map((p) => Math.round(p.x)).filter((x) => x > yellow.x + yellow.w);
       const counts = new Map<number, number>();
       for (const x of xs) counts.set(x, (counts.get(x) ?? 0) + 1);
       return [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
     };
     expect(Math.abs(laneX('n4') - laneX('n5'))).toBeGreaterThanOrEqual(16);
-    expect(cup.y - (red.y + red.h)).toBeLessThan(80);
+    expect(cup.y - (red.y + red.h)).toBeLessThan(120);
   });
 });

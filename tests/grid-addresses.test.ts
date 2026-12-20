@@ -214,7 +214,7 @@ describe('writing every pin with its cell', () => {
 describe('addresses in a note', () => {
   it('records a through cell from data and preserves bad-value diagnostics', () => {
     const doc = parse([
-      '- Header <p:a@A2,b@B2> <a:h1>',
+      '- Header <circuit> <p:a@A2,b@B2> <a:h1>',
       '',
       '--- data ---',
       'h1/grid: 2x2',
@@ -229,7 +229,7 @@ describe('addresses in a note', () => {
   });
 
   it('the tag is written back as written and every pin still gets its id', () => {
-    const text = ['- Carrier <p:a1@B1,a2,a3@A2> <a:car1>', '  - - <r:car1.a3>', '', '--- data ---', 'car1/grid: 2x2', '---', ''].join('\n');
+    const text = ['- Carrier <circuit> <p:a1@B1,a2,a3@A2> <a:car1>', '  - - <r:car1.a3>', '', '--- data ---', 'car1/grid: 2x2', '---', ''].join('\n');
     const doc = parse(text);
     expect(serialize(doc)).toBe(text);
     expect([...pinAnchors(doc).keys()]).toEqual(['car1.a1', 'car1.a2', 'car1.a3']);

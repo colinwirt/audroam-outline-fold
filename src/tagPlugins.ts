@@ -29,7 +29,7 @@ export interface TagRegistry {
 
 const TAG_NAME = /^[a-z][a-z0-9-]*$/;
 /** Tag names the core grammar already reads; a plugin may not take them. */
-const BUILT_IN = new Set(['id', 'a', 'r', 't', 'kind', 'enc', 'action', 'thread', 'db', 'color', 'colour', 'font', 'style', 'img', 'cloud', 'icon']);
+const BUILT_IN = new Set(['id', 'a', 'r', 't', 'kind', 'enc', 'action', 'thread', 'db', 'color', 'colour', 'font', 'style', 'img', 'cloud', 'icon', 'circuit', 'cct']);
 
 export function createTagRegistry(plugins: TagPlugin<any>[] = []): TagRegistry {
   const byName = new Map<string, TagPlugin<any>>();

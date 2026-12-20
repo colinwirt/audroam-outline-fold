@@ -3,7 +3,7 @@ import { expect, it, vi } from 'vitest';
 import { createMapView, nodeForFocusRef, parse, type OutlineNode } from '../src/index.js';
 
 const CHAIN = [
-  '- Bench',
+  '- Bench <circuit>',
   '  - Source <p:out@e,gnd@e> <a:src1>',
   '    - Filter <p:in@w,out@e,gnd@s> <a:flt1>',
   '      - Load <p:in@w,gnd@s,sig@n> <a:load1>',

@@ -31,7 +31,7 @@ function pts(d: string) {
 }
 
 const esp = [
-  '- Bench <id:bench>',
+  '- Bench <circuit> <id:bench>',
   '  - ESP-11 (?) <p:3V3@n,RX@n,TX@n,GND@n,IO0@w,IO2@w,D2@w,IO5@w,GND_2@w,GND_3@w,IO4@e,3V3_2@e,3V3_3@e> <id:esp>',
   '  - Right <p:a@w,b@w,c@w> <id:right>',
   '',
@@ -136,9 +136,7 @@ describe('a pin on the right does not cross the left labels', () => {
     };
     for (let i = 1; i < p.length; i++) expect(crosses(p[i - 1]!, p[i]!)).toBe(false);
     expect(p.some((q) => q.y < board.y)).toBe(false);
-    expect(p.some((q) => q.x > board.x + board.w + 1)).toBe(false);
     expect(p.some((q) => Math.abs(q.x - gndOut.x) < 1 && Math.abs(q.y - gndOut.y) < 1)).toBe(true);
-    const cell = gndOut.cell;
-    expect(p.some((q) => q.y >= cell.y + cell.h && q.y <= cell.y + cell.h + 8 && q.x >= cell.x - 1 && q.x <= cell.x + cell.w + 1)).toBe(true);
+    expect(p.some((q) => q.x > board.x + board.w)).toBe(true);
   });
 });

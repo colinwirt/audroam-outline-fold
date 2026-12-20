@@ -6,7 +6,7 @@ import { readNetRecords } from '../src/netEdits.js';
 it('draws pin boards with hole targets and no fold handle, and no circuit outline', () => {
   document.body.innerHTML = '';
   const doc = parse([
-    '- Station',
+    '- Station <circuit>',
     '  - Board <p:v1@A1,v2@A2> <id:board>',
     '  - Supply <p:out@e> <id:sup>',
     '',
@@ -47,12 +47,12 @@ it('draws pin boards with hole targets and no fold handle, and no circuit outlin
 it('boards draw with no circuit outline, and a cloud on the parent is the boundary', () => {
   document.body.innerHTML = '';
   const doc = parse([
-    '- Station 1 Landing',
+    '- Station 1 Landing <circuit>',
     '  - Molex <p:a@e> <id:molex>',
     '- wifi',
     '  - 12V <p:v@e> <id:sup>',
     '    - Bus <p:v1@A1> <id:bus>',
-    '- Chain',
+    '- Chain <circuit>',
     '  - Breakout <p:5v@e> <id:brk>',
     '',
     '--- data ---',
@@ -81,7 +81,7 @@ it('boards draw with no circuit outline, and a cloud on the parent is the bounda
 
   document.body.innerHTML = '';
   const clouded = parse([
-    '- Station 1 Landing <cloud>',
+    '- Station 1 Landing <circuit> <cloud>',
     '  - Molex <p:a@e> <id:molex>',
     '- wifi',
     '  - 12V <p:v@e> <id:sup>',
@@ -107,7 +107,7 @@ it('boards draw with no circuit outline, and a cloud on the parent is the bounda
 it('a plain branch below a circuit stays outside that canvas', () => {
   document.body.innerHTML = '';
   const doc = parse([
-    '- Dragonfly',
+    '- Dragonfly <circuit>',
     '  - Modules',
     '    - wifi',
     '      - 12V <p:v@e,gnd@e> <id:sup>',
@@ -151,7 +151,7 @@ it('a plain branch below a circuit stays outside that canvas', () => {
 it('a pad is three landing spots, and an empty one does not take the wire already there', () => {
   document.body.innerHTML = '';
   let doc = parse([
-    '- Board <p:v1@A1,v2@A2> <id:board>',
+    '- Board <circuit> <p:v1@A1,v2@A2> <id:board>',
     '',
     '--- data ---',
     'board/grid: 1x2',
@@ -195,7 +195,7 @@ it('a pad is three landing spots, and an empty one does not take the wire alread
 it('adding a pin to a bus lands on the pad from the bar, even when the click hits the top of the cell', () => {
   document.body.innerHTML = '';
   let doc = parse([
-    '- Board <p:v1@A1,v2@A2,v3@A3> <id:board>',
+    '- Board <circuit> <p:v1@A1,v2@A2,v3@A3> <id:board>',
     '',
     '--- data ---',
     'board/grid: 1x3',
@@ -241,7 +241,7 @@ it('adding a pin to a bus lands on the pad from the bar, even when the click hit
 it('a pick warns only when another wire already uses that same place', () => {
   document.body.innerHTML = '';
   let doc = parse([
-    '- Board <p:v1@A1,v2@A2,v3@A3> <id:board>',
+    '- Board <circuit> <p:v1@A1,v2@A2,v3@A3> <id:board>',
     '',
     '--- data ---',
     'board/grid: 1x3',

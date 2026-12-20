@@ -5,7 +5,7 @@
  * Nets join every listed pin, so each net here is one electrical node.
  */
 export const ESP_BENCH_COMPONENTS = [
-  '- ESP bench <id:eb>',
+  '- ESP bench <circuit:eb> <id:eb>',
   '  - 5V bus <p:passthrough=p1..4,5V=v1..4,gnd=gnd1..4> <id:b5>',
   '  - AMS1117 <p:v_in@w,gnd_in@w,v_out@e,gnd_out@e> <id:reg>',
   '  - 3.3V bus <p:passthrough=p1..4,3V3=v1..4,gnd=gnd1..4> <id:b33>',

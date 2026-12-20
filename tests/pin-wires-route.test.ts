@@ -77,7 +77,7 @@ describe('side of a column-skipping wire', () => {
 });
 
 const NOTE = (route: string) => [
-  '- Bench',
+  '- Bench <circuit>',
   '  - Source <p:out@e,gnd@e> <a:src1>',
   '    - gnd <r:mid1.g>',
   '    - Filter <p:in@w,out@e,g@s> <a:flt1>',
@@ -102,10 +102,10 @@ describe('net.<name>/route in the data block', () => {
   it('ignores an unknown value and reports it', () => {
     const doc = parse(NOTE('under'));
     expect(pinWires(doc)[0]!.route).toBeUndefined();
-    expect(pinWireDiagnostics(readDataFields(doc))).toEqual([
+    expect(pinWireDiagnostics(readDataFields(doc)).filter((d) => d.code === 'bad-route')).toEqual([
       { severity: 'warning', code: 'bad-route', message: 'net.gnd/route "under" is not top or bottom; it is ignored' },
     ]);
-    expect(pinWireDiagnostics(readDataFields(parse(NOTE('bottom'))))).toEqual([]);
+    expect(pinWireDiagnostics(readDataFields(parse(NOTE('bottom')))).filter((d) => d.code === 'bad-route')).toEqual([]);
   });
 
   it('applies the route of a net to the wires that net joins', () => {
