@@ -175,7 +175,7 @@ import {
 } from './mapCamera.js';
 import { assignPersistentId, mintNodeId, nextSessionId, previewPersistentId } from './nodeAddress.js';
 import { sessionKeyFromAttribute } from './ids.js';
-import { createSessionIndex, isBlankNode, viewLayout, type SessionIndex } from './sessionIndex.js';
+import { createSessionIndex, isBlankNode, parsedLineOf, parsedLinesOf, viewLayout, type SessionIndex } from './sessionIndex.js';
 import {
   COPIED_TOAST_MS,
   NODE_HOLD_SLOP,
@@ -971,6 +971,19 @@ function hasKids(n: OutlineNode): boolean {
   return !!(n.children && n.children.length > 0);
 }
 
+const LIST_BULLET_RE = /^\s*[-*+](?:\s|$)/;
+
+function hasExplicitListBullet(doc: OutlineFoldDoc, n: OutlineNode): boolean {
+  const line = parsedLineOf(n);
+  const lines = parsedLinesOf(doc.nodes || []);
+  if (line == null || !lines || line < 0 || line >= lines.length) return true;
+  return LIST_BULLET_RE.test(String(lines[line] ?? ''));
+}
+
+function mapSkipsNode(doc: OutlineFoldDoc, n: OutlineNode | null | undefined): boolean {
+  return !!n && isBlankNode(n) && !hasExplicitListBullet(doc, n);
+}
+
 function isCue(n: OutlineNode | null | undefined): boolean {
   if (!n) return false;
   if (n.writtenId && /^cue/i.test(n.writtenId)) return true;
@@ -1670,7 +1683,7 @@ export function autoPackPositions(
   const codes = markCode(doc.nodes || []);
   const visible: { n: OutlineNode; depth: number }[] = [];
   function walkVis(n: OutlineNode, depth: number): void {
-    if (!n || isBlankNode(n)) return;
+    if (!n || mapSkipsNode(doc, n)) return;
     visible.push({ n, depth });
     if (hasKids(n) && !(isNodeCollapsed(n.sessionKey))) {
       for (const c of n.children!) walkVis(c, depth + 1);
@@ -1709,7 +1722,7 @@ export function autoPackPositions(
     if (hasKids(n) && !(isNodeCollapsed(n.sessionKey))) {
       const childDepth = n.cloud ? depth + 1 : depth;
       for (const c of n.children || []) {
-        if (isBlankNode(c)) continue;
+        if (mapSkipsNode(doc, c)) continue;
         p = Math.max(p, cloudOutset(c, childDepth));
       }
     }
@@ -1825,7 +1838,7 @@ export function autoPackPositions(
   }
   function visibleKids(n: OutlineNode): OutlineNode[] {
     if (!hasKids(n) || isNodeCollapsed(n.sessionKey)) return [];
-    return (n.children || []).filter((c) => !isBlankNode(c));
+    return (n.children || []).filter((c) => !mapSkipsNode(doc, c));
   }
   function siblingGap(a: OutlineNode, b: OutlineNode, at: number): number {
     const base = timeLeafKind(a) && timeLeafKind(b) ? Math.min(gapY, TIME_LEAF_GAP_Y) : gapY;
@@ -1988,10 +2001,10 @@ export function autoPackPositions(
         pill: { x: groupLeft, y: y - painted.h / 2, w: painted.w, h: painted.h },
       });
     };
-    // A blank `- ` line is not drawn on the Map until it has content (0.6.6).
+    // A blank list row with an explicit bullet still draws on the Map.
     const kids =
       hasKids(n) && !(isNodeCollapsed(n.sessionKey))
-        ? (n.children || []).filter((c) => !isBlankNode(c))
+        ? (n.children || []).filter((c) => !mapSkipsNode(doc, c))
         : [];
 
     if (kids.length === 0) {
@@ -2190,7 +2203,7 @@ export function autoPackPositions(
     };
     const kids =
       hasKids(n) && !(isNodeCollapsed(n.sessionKey))
-        ? (n.children || []).filter((c) => !isBlankNode(c))
+        ? (n.children || []).filter((c) => !mapSkipsNode(doc, c))
         : [];
     if (kids.length === 0) {
       const y = top + band.top + painted.h / 2;
@@ -2227,7 +2240,7 @@ export function autoPackPositions(
 
   function visibleHasPins(nodes: readonly OutlineNode[]): boolean {
     for (const n of nodes) {
-      if (!n || isBlankNode(n)) continue;
+      if (!n || mapSkipsNode(doc, n)) continue;
       if (n.tags && nodePinBox(n, doc)) return true;
       if (hasKids(n) && !isNodeCollapsed(n.sessionKey) && n.children && visibleHasPins(n.children)) return true;
     }
@@ -2236,7 +2249,7 @@ export function autoPackPositions(
   const pinsPresent = visibleHasPins(doc.nodes || []);
 
   const roots = doc.nodes || [];
-  const drawn = roots.filter((r) => !isBlankNode(r));
+  const drawn = roots.filter((r) => !mapSkipsNode(doc, r));
   const edge = drawn.reduce((m, r) => Math.max(m, cloudOutset(r, 0)), 0);
   const packAt = (left: number) => {
     for (const k of Object.keys(positions)) delete positions[k];
@@ -2395,8 +2408,7 @@ export interface ResolveMapFocusOptions {
 
 /**
  * Map L→R orientation focus resolver (v1). Fold is never implied by a direction.
- * Returns the next focus key, or `null` for a soft no-op. Blank `- ` lines are
- * not on the Map and are skipped.
+ * Returns the next focus key, or `null` for a soft no-op.
  */
 export function resolveMapFocus(
   doc: OutlineFoldDoc,
@@ -2407,7 +2419,7 @@ export function resolveMapFocus(
   const isNodeCollapsed = opts.isNodeCollapsed || (() => false);
   const positions = opts.positions;
   const keyOf = opts.keyOf ?? ((n: OutlineNode) => n.sessionKey);
-  const usable = (n: OutlineNode | undefined): n is OutlineNode => !!n && !!keyOf(n) && !isBlankNode(n);
+  const usable = (n: OutlineNode | undefined): n is OutlineNode => !!n && !!keyOf(n) && !mapSkipsNode(doc, n);
   let focused: OutlineNode | null = null;
   let parent: OutlineNode | null = null;
   let siblings: OutlineNode[] = [];
@@ -2894,7 +2906,7 @@ export function createMapView(
     const byId = new Map<string, WorldRect>();
     const defaults = { wrapCh: autoCh(), maxLines: DEFAULT_MAX_LINES };
     function walk(n: OutlineNode): void {
-      if (isBlankNode(n)) return;
+      if (mapSkipsNode(doc, n)) return;
       const key = vkey(n);
       if (!layout.nodes?.[key]) return;
       const pos = layout.nodes[key]!;
@@ -6125,7 +6137,7 @@ export function createMapView(
     const d = region ? rfold.viewDoc(region, d0) : d0;
     const out: { n: OutlineNode; key: string; parentKey: string | null }[] = [];
     const walkV = (n: OutlineNode, parentKey: string | null) => {
-      if (isBlankNode(n)) return;
+      if (mapSkipsNode(d, n)) return;
       // Main Map: view keys. Inside a region (its own doc, every row has an id) the
       // local id is the key, as the region's scoped ids are built from it.
       const key = region ? regionKey(n) : vkey(n);
@@ -6367,7 +6379,7 @@ export function createMapView(
 
     const byDepth = new Map<number, OutlineNode[]>();
     walkNodes(doc.nodes, (n, depth) => {
-      if (isBlankNode(n) || layout.nodes![vkey(n)]) return;
+      if (mapSkipsNode(doc, n) || layout.nodes![vkey(n)]) return;
       if (!byDepth.has(depth)) byDepth.set(depth, []);
       byDepth.get(depth)!.push(n);
     });
@@ -7004,8 +7016,8 @@ export function createMapView(
 
     const anchors = unlockedAnchorKeys();
     function walk(n: OutlineNode, inherited: { c: string; fill: boolean } | null = null, inheritedCode = false): void {
-      // A blank `- ` line is not drawn until it has content; its view key is kept (0.6.6).
-      if (isBlankNode(n)) return;
+      // A blank list row with an explicit bullet still draws on the Map.
+      if (mapSkipsNode(doc, n)) return;
       const own = resolveColour(n.color);
       const bc = own ? { c: own, fill: !!n.colorFill } : inherited && n.noFill ? { c: inherited.c, fill: false } : inherited;
       if (bc) branchColour.set(n, bc);
@@ -7067,7 +7079,7 @@ export function createMapView(
 
       if (foldable && !col) {
         for (const c of n.children!) {
-          if (isBlankNode(c)) continue;
+          if (mapSkipsNode(doc, c)) continue;
           const cKey = vkey(c);
           const cpos = layout.nodes![cKey] || { x: pos.x + 200, y: pos.y };
           const childCode = showsAsCode(c, code);

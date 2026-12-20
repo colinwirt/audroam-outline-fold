@@ -63,6 +63,14 @@ describe('autoPackPositions', () => {
     expect(expanded.nodes.root.x - 140).toBeGreaterThanOrEqual(0);
   });
 
+  it('draws an empty bullet row so a new blank node can be focused', () => {
+    const withBlank = parse(['- Parent <id:parent>', '  - ', '  - Child <id:child>'].join('\n'));
+    const blank = withBlank.nodes[0]?.children?.[0];
+    expect(blank?.sessionKey).toBeTruthy();
+    const packed = pack(withBlank);
+    expect(packed.nodes[blank!.sessionKey]).toBeTruthy();
+  });
+
   it('keeps near-column sibling gaps ≥ gapY (M2/M3)', () => {
     const expanded = pack(doc);
     const boxes = Object.keys(expanded.nodes).map((id) => {

@@ -82,4 +82,16 @@ describe('resolveMapFocus (Map L→R orientation)', () => {
     // Forest / under root: siblings of e8
     expect(resolveMapFocus(doc, 'e8', 'home', opts)).toBe('ism');
   });
+
+  it('includes an empty bullet sibling in focus navigation', () => {
+    const blankDoc = parse(['- Parent <id:p>', '  - Left <id:l>', '  - ', '  - Right <id:r>'].join('\n'));
+    const blank = blankDoc.nodes[0]?.children?.[1];
+    expect(blank?.sessionKey).toBeTruthy();
+    const blankOpts = {
+      isNodeCollapsed: (id: string) => isCollapsed(blankDoc, id),
+      keyOf,
+    };
+    expect(resolveMapFocus(blankDoc, 'l', 'down', blankOpts)).toBe(blank!.sessionKey);
+    expect(resolveMapFocus(blankDoc, blank!.sessionKey, 'down', blankOpts)).toBe('r');
+  });
 });
