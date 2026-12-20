@@ -1255,19 +1255,43 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     let x1 = channelX(ga, i);
     let x2 = channelX(gb, i);
     // A wide board can cover the gap the channel was given. Keep the run outside that board.
-    const covered = (x: number) => pills.find((p) => x > p.x + 1 && x < p.x + p.w - 1);
-    const shove = (x: number, lane: number) => {
-      const hit = covered(x);
+    const coveredIn = (x: number, y0: number, y1: number) =>
+      pills.find((p) => x > p.x + 1 && x < p.x + p.w - 1 && Math.max(y0, y1) > p.y + 1 && Math.min(y0, y1) < p.y + p.h - 1);
+    // Walk out past every board the run passes, on one side, then step back toward the board if the lane offset overshoots into the next one.
+    const escape = (x: number, dir: number, lane: number, y0: number, y1: number) => {
+      let edge = x;
+      for (let guard = 0; guard < pills.length + 1; guard++) {
+        const hit = coveredIn(dir > 0 ? edge + 0.5 : edge - 0.5, y0, y1) ?? coveredIn(edge, y0, y1);
+        if (!hit) break;
+        edge = dir > 0 ? hit.x + hit.w : hit.x;
+      }
+      for (let l = lane; l >= 0; l--) {
+        const c = edge + dir * (STUB + l * LANE);
+        if (!coveredIn(c, y0, y1)) return c;
+      }
+      return edge + dir * STUB;
+    };
+    const shove = (x: number, lane: number, y0: number, y1: number) => {
+      const hit = coveredIn(x, y0, y1);
       if (!hit) return x;
       const goRight = x - hit.x >= hit.x + hit.w - x;
-      return goRight ? hit.x + hit.w + STUB + lane * LANE : hit.x - STUB - lane * LANE;
+      const first = escape(x, goRight ? 1 : -1, lane, y0, y1);
+      if (!coveredIn(first, y0, y1)) return first;
+      return escape(x, goRight ? -1 : 1, lane, y0, y1);
     };
     const laneAt = (g: number) => {
       const list = laneIn.get(g) ?? [];
       return Math.max(0, list.indexOf(i));
     };
-    if (covered(x1)) x1 = shove(x1, laneAt(ga));
-    if (covered(x2)) x2 = shove(x2, laneAt(gb));
+    if (Math.abs(x1 - x2) < 0.5 || sideOf[i] === null) {
+      x1 = shove(x1, laneAt(ga), ya, yb);
+      x2 = x1;
+    } else {
+      const span = pills.filter((p) => Math.round(p.x) > lefts[s.colA]! && Math.round(p.x) < lefts[s.colB]!);
+      const pass = nearestPass(sideOf[i]!, ya, yb, span, bypassRank(i, sideOf[i]!));
+      x1 = shove(x1, laneAt(ga), ya, pass);
+      x2 = shove(x2, laneAt(gb), pass, yb);
+    }
     const cuts = (a: Pt, b: Pt) =>
       pills.some((p) => {
         const x0 = Math.min(a.x, b.x);
