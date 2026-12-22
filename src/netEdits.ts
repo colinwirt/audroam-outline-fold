@@ -246,22 +246,66 @@ export function setNetPinFace(doc: OutlineFoldDoc, name: string, pin: string, fa
   });
 }
 
-/** Replaces one pin anchor in every net's pins and exit lines. */
+/** Replaces one pin anchor in every net's pins, exit, face and bus lines, plus its own data fields. */
 export function retargetPinAnchor(doc: OutlineFoldDoc, from: string, to: string): boolean {
   if (!from || from === to) return false;
+  const fromUnder = `${from}_`;
+  const toUnder = `${to}_`;
   return withData(doc, (lines) => {
     let changed = false;
     const out = lines.map((l) => {
       const m = ANY_FIELD.exec(l);
       if (!m) return l;
+      const indent = /^[ \t]*/.exec(l)![0];
+      if (m[1] === from || m[1] === fromUnder) {
+        changed = true;
+        const key = m[1] === fromUnder ? toUnder : to;
+        return `${indent}${key}/${m[2]}: ${m[3]}`;
+      }
       const field = m[2]!.toLowerCase();
-      if (field !== 'pins' && field !== 'exit' && field !== 'bus') return l;
-      const next = m[3]!.split(/(\s+|,)/).map((t) => (t === from ? to : t)).join('');
+      if (field !== 'pins' && field !== 'exit' && field !== 'face' && field !== 'bus') return l;
+      const next = m[3]!.split(/(\s+|,)/).map((t) => (t === from ? to : t === fromUnder ? toUnder : t)).join('');
       if (next === m[3]) return l;
       changed = true;
-      const indent = /^[ \t]*/.exec(l)![0];
       return `${indent}${m[1]}/${m[2]}: ${next}`;
     });
+    return changed ? out : lines;
+  });
+}
+
+/** Removes a cleared pin anchor from every net's pins, exit and face lines, plus its own data fields. */
+export function removePinAnchor(doc: OutlineFoldDoc, anchor: string): boolean {
+  if (!anchor) return false;
+  const under = `${anchor}_`;
+  const match = (t: string) => t === anchor || t === under;
+  return withData(doc, (lines) => {
+    let changed = false;
+    const out: string[] = [];
+    for (const l of lines) {
+      const m = ANY_FIELD.exec(l);
+      if (!m) { out.push(l); continue; }
+      if (match(m[1]!)) { changed = true; continue; }
+      const field = m[2]!.toLowerCase();
+      const indent = /^[ \t]*/.exec(l)![0];
+      if (field === 'pins') {
+        const all = m[3]!.split(/[\s,]+/).filter(Boolean);
+        const kept = all.filter((t) => !match(t));
+        if (kept.length !== all.length) {
+          changed = true;
+          if (kept.length) out.push(`${indent}${m[1]}/${m[2]}: ${kept.join(' ')}`);
+          continue;
+        }
+      } else if (field === 'exit' || field === 'face') {
+        const parts = m[3]!.split(',').map((s) => s.trim()).filter(Boolean);
+        const kept = parts.filter((part) => !match(part.split(/\s+/)[0] ?? ''));
+        if (kept.length !== parts.length) {
+          changed = true;
+          if (kept.length) out.push(`${indent}${m[1]}/${m[2]}: ${kept.join(', ')}`);
+          continue;
+        }
+      }
+      out.push(l);
+    }
     return changed ? out : lines;
   });
 }

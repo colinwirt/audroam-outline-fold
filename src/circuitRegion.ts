@@ -339,6 +339,11 @@ function buildRegion(root: OutlineNode, allData: DataFields, instanceKey: string
  */
 const regionIndexCache = new WeakMap<object, CircuitRegionIndex>();
 
+/** Drops the cached circuit index for a document mutated in place. */
+export function invalidateCircuitRegions(doc: object): void {
+  regionIndexCache.delete(doc);
+}
+
 function computeCircuitRegions(
   doc: Pick<OutlineFoldDoc, 'nodes' | 'trailer'>,
   rawData?: DataFields,

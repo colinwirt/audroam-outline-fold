@@ -1331,11 +1331,12 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     return null;
   });
 
-  // Unified vertical trunk requests across ALL non-direct segments (plainSpan and routed alike).
   interface TrunkReq {
     gap: number;
     y0: number;
     y1: number;
+    leftY: number[];
+    rightY: number[];
     segIdx: number;
     kind: 'single' | 'a' | 'b';
     track: number;
@@ -1356,16 +1357,30 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     if (directMode[i]) return;
     const ya = leads[i]!.a.at(-1)!.y;
     const yb = leads[i]!.b.at(-1)!.y;
-    const ga = gapFor(s.colA, faceA(s));
-    const gb = gapFor(s.colB, faceB(s));
+    const fa = faceA(s);
+    const fb = faceB(s);
+    const ga = gapFor(s.colA, fa);
+    const gb = gapFor(s.colB, fb);
     if (sameGap(s) && sideOf[i] === null) {
-      const req: TrunkReq = { gap: ga, y0: Math.min(ya, yb), y1: Math.max(ya, yb), segIdx: i, kind: 'single', track: 0, x: 0 };
+      const leftY: number[] = [];
+      const rightY: number[] = [];
+      if (fa === 'r') leftY.push(ya); else rightY.push(ya);
+      if (fb === 'r') leftY.push(yb); else rightY.push(yb);
+      const req: TrunkReq = { gap: ga, y0: Math.min(ya, yb), y1: Math.max(ya, yb), leftY, rightY, segIdx: i, kind: 'single', track: 0, x: 0 };
       singleTrunk.set(i, req);
       addTrunk(req);
     } else {
       const py = passY[i]!;
-      const ra: TrunkReq = { gap: ga, y0: Math.min(ya, py), y1: Math.max(ya, py), segIdx: i, kind: 'a', track: 0, x: 0 };
-      const rb: TrunkReq = { gap: gb, y0: Math.min(py, yb), y1: Math.max(py, yb), segIdx: i, kind: 'b', track: 0, x: 0 };
+      const leftA: number[] = [];
+      const rightA: number[] = [];
+      if (fa === 'r') leftA.push(ya); else rightA.push(ya);
+      if (gb > ga) rightA.push(py); else if (gb < ga) leftA.push(py);
+      const leftB: number[] = [];
+      const rightB: number[] = [];
+      if (ga < gb) leftB.push(py); else if (ga > gb) rightB.push(py);
+      if (fb === 'r') leftB.push(yb); else rightB.push(yb);
+      const ra: TrunkReq = { gap: ga, y0: Math.min(ya, py), y1: Math.max(ya, py), leftY: leftA, rightY: rightA, segIdx: i, kind: 'a', track: 0, x: 0 };
+      const rb: TrunkReq = { gap: gb, y0: Math.min(py, yb), y1: Math.max(py, yb), leftY: leftB, rightY: rightB, segIdx: i, kind: 'b', track: 0, x: 0 };
       aTrunk.set(i, ra);
       bTrunk.set(i, rb);
       addTrunk(ra);
@@ -1382,46 +1397,120 @@ function planPinWires(wires: readonly PinWire[], ports: ReadonlyMap<string, Wire
     return !placedVerts.some((v) => v.segIdx !== segIdx && Math.abs(v.x - x) < 4 && Math.min(v.y1, y1) - Math.max(v.y0, y0) > -2);
   };
 
-  // Interval-graph colouring per gap: every y-overlapping vertical trunk gets its own x-track spaced by LANE (never clamped onto openR).
+  /** Crossings caused when trunk left sits at a smaller x than trunk right. */
+  const trunkCrossings = (left: TrunkReq, right: TrunkReq): number => {
+    let c = 0;
+    for (const y of left.rightY) if (y > right.y0 + 0.5 && y < right.y1 - 0.5) c++;
+    for (const y of right.leftY) if (y > left.y0 + 0.5 && y < left.y1 - 0.5) c++;
+    return c;
+  };
+  const trackCrossings = (a: readonly TrunkReq[], b: readonly TrunkReq[]): number => {
+    let c = 0;
+    for (const p of a) for (const q of b) c += trunkCrossings(p, q);
+    return c;
+  };
+  const tracksOverlap = (a: TrunkReq, b: TrunkReq) => Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > -2;
+
   const gapTrackCount = new Map<number, number>();
   for (const [g, reqs] of trunksByGap) {
-    reqs.sort((p, q) => {
-      const pa = leads[p.segIdx]!.a.at(-1)!.y;
-      const qa = leads[q.segIdx]!.a.at(-1)!.y;
-      return pa - qa || p.y0 - q.y0 || p.y1 - q.y1 || p.segIdx - q.segIdx;
-    });
-    const tracks: { y0: number; y1: number }[][] = [];
-    for (const req of reqs) {
-      let t = 0;
-      while (t < tracks.length && tracks[t]!.some((iv) => Math.min(iv.y1, req.y1) - Math.max(iv.y0, req.y0) > -2)) {
-        t++;
+    // Partition into connected y-overlap components so independent vertical bundles order tracks without interfering.
+    const byTop = [...reqs].sort((p, q) => p.y0 - q.y0 || p.y1 - q.y1 || p.segIdx - q.segIdx);
+    const components: TrunkReq[][] = [];
+    let cur: TrunkReq[] = [];
+    let curMaxY = -Infinity;
+    for (const req of byTop) {
+      if (cur.length && req.y0 - curMaxY >= 2) {
+        components.push(cur);
+        cur = [req];
+        curMaxY = req.y1;
+      } else {
+        cur.push(req);
+        curMaxY = Math.max(curMaxY, req.y1);
       }
-      if (!tracks[t]) tracks[t] = [];
-      tracks[t]!.push({ y0: req.y0, y1: req.y1 });
-      req.track = t;
     }
-    gapTrackCount.set(g, tracks.length);
+    if (cur.length) components.push(cur);
+
+    const dir = g < 0 ? -1 : 1;
+    let maxTracks = 0;
+    for (const comp of components) {
+      const tracks: TrunkReq[][] = [];
+      for (const req of comp) {
+        let placed = false;
+        for (let t = 0; t < tracks.length; t++) {
+          const cand = tracks[t]!;
+          if (cand.some((iv) => tracksOverlap(iv, req))) continue;
+          let conflict = false;
+          for (let s = 0; s < tracks.length; s++) {
+            if (s === t) continue;
+            const other = tracks[s]!;
+            const curPref = trackCrossings(other, cand) - trackCrossings(cand, other);
+            const reqPref = trackCrossings(other, [req]) - trackCrossings([req], other);
+            if ((curPref > 0 && reqPref < 0) || (curPref < 0 && reqPref > 0)) {
+              conflict = true;
+              break;
+            }
+          }
+          if (!conflict) {
+            cand.push(req);
+            placed = true;
+            break;
+          }
+        }
+        if (!placed) tracks.push([req]);
+      }
+
+      const k = tracks.length;
+      const cost: number[][] = Array.from({ length: k }, (_, i) =>
+        Array.from({ length: k }, (_, j) => (i === j ? 0 : trackCrossings(tracks[i]!, tracks[j]!))),
+      );
+      const order = Array.from({ length: k }, (_, i) => i);
+      const fanKey = (t: readonly TrunkReq[]) => {
+        const r = t[0]!;
+        const yL = r.leftY[0];
+        const yR = r.rightY[0];
+        if (yL !== undefined && yR !== undefined) return yL < yR ? -yL : yL;
+        return r.y0;
+      };
+      order.sort((a, b) => fanKey(tracks[a]!) - fanKey(tracks[b]!) || tracks[a]![0]!.y0 - tracks[b]![0]!.y0 || tracks[a]![0]!.segIdx - tracks[b]![0]!.segIdx);
+      for (let pass = 0; pass < k * 4; pass++) {
+        let improved = false;
+        for (let i = 0; i < k - 1; i++) {
+          const u = order[i]!;
+          const v = order[i + 1]!;
+          if (cost[v]![u]! < cost[u]![v]!) {
+            order[i] = v;
+            order[i + 1] = u;
+            improved = true;
+          }
+        }
+        if (!improved) break;
+      }
+
+      for (let pos = 0; pos < k; pos++) {
+        const trackIdx = dir > 0 ? pos : k - 1 - pos;
+        for (const req of tracks[order[pos]!]!) req.track = trackIdx;
+      }
+      if (k > maxTracks) maxTracks = k;
+    }
+    gapTrackCount.set(g, maxTracks);
 
     let baseX: number;
-    let dir: number;
     if (g < 0) {
       baseX = (lefts[0] ?? 0) - Math.max(LEFT_CHANNEL, (leadLeftExtent[0] ?? 0) + LANE);
-      dir = -1;
     } else if (g >= lefts.length - 1) {
       const last = lefts.length - 1;
       baseX = rightEdge(last) + Math.max(STUB + LANE, (leadRightExtent[last] ?? 0) + LANE);
-      dir = 1;
     } else {
       const padL = (leadRightExtent[g] ?? 0) > 0 ? leadRightExtent[g]! + LANE : STUB;
       const padR = (leadLeftExtent[g + 1] ?? 0) > 0 ? leadLeftExtent[g + 1]! + LANE : STUB;
       const leftClear = rightEdge(g) + Math.max(STUB, padL);
       const rightClear = lefts[g + 1]! - Math.max(STUB, padR);
-      const span = Math.max(0, tracks.length - 1) * LANE;
+      const span = Math.max(0, maxTracks - 1) * LANE;
       baseX = rightClear - leftClear > span ? leftClear + (rightClear - leftClear - span) / 2 : leftClear;
-      dir = 1;
     }
 
-    for (const req of reqs) {
+    const ordered = [...reqs].sort((a, b) => a.track - b.track || a.y0 - b.y0 || a.segIdx - b.segIdx);
+    for (const req of ordered) {
       let x = baseX + dir * req.track * LANE;
       for (let guard = 0; guard < 64; guard++) {
         if (vertFree(x, req.y0, req.y1, req.segIdx)) break;

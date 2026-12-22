@@ -1,8 +1,9 @@
 import type { OutlineFoldDoc, OutlineNode } from './types.js';
 import type { TagDiagnostic, TagPlugin } from './tagPlugins.js';
 import { readDataFields, type DataFields } from './dataBlock.js';
+import { removePinAnchor, retargetPinAnchor } from './netEdits.js';
 import { wireStroke } from './pinWires.js';
-import { indexCircuitRegions, sliceCircuitRegions } from './circuitRegion.js';
+import { indexCircuitRegions, invalidateCircuitRegions, sliceCircuitRegions } from './circuitRegion.js';
 
 /**
  * `<p:…>` pinout tag. Grammar:
@@ -58,6 +59,11 @@ export interface PinoutModel {
 }
 
 const PIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
+
+/** True when `name` is a valid pin name for `<p:>`. */
+export function isValidPinName(name: string): boolean {
+  return PIN_NAME.test(name.trim());
+}
 const EDGES: ReadonlySet<string> = new Set(['n', 'e', 's', 'w', 'ne', 'nw', 'se', 'sw']);
 /** Longest range one item may expand to. */
 export const MAX_PIN_RANGE = 256;
@@ -299,6 +305,16 @@ export interface BlankCell {
   h: number;
 }
 
+/** An unoccupied slot in a grid box, in box coordinates. */
+export interface GridSlot {
+  cell: string;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  blank?: true;
+}
+
 export interface PinBoxLayout {
   mode: 'edge' | 'grid';
   w: number;
@@ -313,6 +329,10 @@ export interface PinBoxLayout {
   diagnostics: TagDiagnostic[];
   /** Cells marked `<owner>.A2/through: yes` in the data block. */
   through: GridCell[];
+  /** Grid dimensions when `mode === 'grid'`. */
+  grid?: { cols: number; rows: number };
+  /** All unoccupied slots in a grid, including `-` blanks. */
+  emptySlots?: GridSlot[];
 }
 
 export const PIN_CELL_H = 16;
@@ -518,23 +538,29 @@ function layoutGrid(
   const h = PIN_GAP + rows * (PIN_CELL_H + PIN_GAP);
   const placed: { pin: number; pos: PlacedPin }[] = [];
   const blanks: BlankCell[] = [];
+  const emptySlots: GridSlot[] = [];
   placement.cells.forEach((i, at) => {
-    if (i < 0) return;
-    const p = model.pins[i]!;
     const col = (at % cols) + 1;
     const row = Math.floor(at / cols) + 1;
     const x = PIN_GAP + (col - 1) * (cellW + PIN_GAP);
     const y = PIN_GAP + (row - 1) * (PIN_CELL_H + PIN_GAP);
-    if (p.blank) {
-      blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
+    const addr = cellAddress({ col, row });
+    if (i < 0) {
+      emptySlots.push({ cell: addr, x, y, w: cellW, h: PIN_CELL_H });
       return;
     }
-    placed.push({ pin: i, pos: { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name), colourShow: showOf(p.name), cell: cellAddress({ col, row }), ...(p.cell?.face ? { face: p.cell.face } : {}) } });
+    const p = model.pins[i]!;
+    if (p.blank) {
+      blanks.push({ x, y, w: cellW, h: PIN_CELL_H });
+      emptySlots.push({ cell: addr, x, y, w: cellW, h: PIN_CELL_H, blank: true });
+      return;
+    }
+    placed.push({ pin: i, pos: { name: p.name, role: p.role, x, y, w: cellW, h: PIN_CELL_H, side: 'grid', port: { x: x + cellW / 2, y: y + PIN_CELL_H / 2 }, jumps: jumpsOf(p.name), colour: colourOf(p.name), colourShow: showOf(p.name), cell: addr, ...(p.cell?.face ? { face: p.cell.face } : {}) } });
   });
   placed.sort((a, b) => a.pin - b.pin);
   const pins = placed.map((p) => p.pos);
   if (pins[0]) pins[0].pin1 = true;
-  return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, blanks, diagnostics, through: [] };
+  return { mode: 'grid', w, h, body: { x: 0, y: 0, w, h }, pins, hidden, blanks, diagnostics, through: [], grid: { cols, rows }, emptySlots };
 }
 
 /**
@@ -600,7 +626,169 @@ export function setPinFace(doc: OutlineFoldDoc, owner: string, pin: string, face
     }
   };
   visit(doc.nodes);
+  if (changed) invalidateCircuitRegions(doc);
   return changed;
+}
+
+function findOwnerNode(nodes: readonly OutlineNode[] | undefined, owner: string): OutlineNode | null {
+  for (const n of nodes ?? []) {
+    if (n.writtenId === owner) return n;
+    const hit = findOwnerNode(n.children, owner);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function findGridOwner(doc: OutlineFoldDoc, owner: string): { node: OutlineNode; tag: NonNullable<OutlineNode['tags']>[number]; cols: number; rows: number } | null {
+  const node = findOwnerNode(doc.nodes, owner);
+  if (!node) return null;
+  const tag = node.tags?.find((t) => t.name === 'p');
+  if (!tag) return null;
+  const fields = readDataFields(doc);
+  const size = parseGridSize(fields.get(owner)?.grid ?? '');
+  if (!size) return null;
+  return { node, tag, cols: size.cols, rows: size.rows };
+}
+
+function formatGridSlots(slots: readonly (PinSpec | null)[], unplaced: readonly PinSpec[], cols: number): string {
+  const item = (p: PinSpec, address: string) =>
+    `${p.role === p.name ? '' : p.role + '='}${p.name}${address}${address && p.cell?.face === 'bottom' ? '_' : ''}`;
+  const items: string[] = [];
+  slots.forEach((p, at) => {
+    if (!p || p.blank) return;
+    items.push(item(p, '@' + cellAddress({ col: (at % cols) + 1, row: Math.floor(at / cols) + 1 })));
+  });
+  for (const p of unplaced) {
+    if (!p.blank) items.push(item(p, ''));
+  }
+  return items.join(',');
+}
+
+function gridSlotState(body: string, cols: number, rows: number): { slots: (PinSpec | null)[]; unplaced: PinSpec[] } {
+  const { model } = parsePinout(body);
+  const placement = placeInGrid(model.pins, cols, rows);
+  const slots: (PinSpec | null)[] = placement.cells.map((i) => (i >= 0 && !model.pins[i]!.blank ? model.pins[i]! : null));
+  const unplaced = placement.unplaced.map((i) => model.pins[i]!).filter((p) => !p.blank);
+  return { slots, unplaced };
+}
+
+function cellIndex(cell: string, cols: number, rows: number): number {
+  const parsed = parseCellAddress(cell);
+  if (!parsed || parsed.col < 1 || parsed.col > cols || parsed.row < 1 || parsed.row > rows) return -1;
+  return (parsed.row - 1) * cols + (parsed.col - 1);
+}
+
+/** Reads the raw `<p:>` body of `owner`, or null when absent. */
+export function gridPinTagBody(doc: OutlineFoldDoc, owner: string): string | null {
+  const node = findOwnerNode(doc.nodes, owner);
+  const tag = node?.tags?.find((t) => t.name === 'p');
+  return tag ? tag.body : null;
+}
+
+/** Restores the raw `<p:>` body of `owner` (used by undo/redo). */
+export function setGridPinTagBody(doc: OutlineFoldDoc, owner: string, body: string): boolean {
+  const node = findOwnerNode(doc.nodes, owner);
+  const tag = node?.tags?.find((t) => t.name === 'p');
+  if (!tag || tag.body === body) return false;
+  tag.body = body;
+  tag.source = `<p:${body}>`;
+  invalidateCircuitRegions(doc);
+  return true;
+}
+
+/** Adds a pin at an empty grid slot and rewrites `<p:>` addressed in row order. */
+export function addGridPin(doc: OutlineFoldDoc, owner: string, cell: string, rawName: string): boolean {
+  const name = rawName.trim();
+  if (!PIN_NAME.test(name)) return false;
+  const ctx = findGridOwner(doc, owner);
+  if (!ctx) return false;
+  const at = cellIndex(cell, ctx.cols, ctx.rows);
+  if (at < 0) return false;
+  const { slots, unplaced } = gridSlotState(ctx.tag.body, ctx.cols, ctx.rows);
+  if (slots[at]) return false;
+  if (slots.some((p) => p?.name === name) || unplaced.some((p) => p.name === name)) return false;
+  slots[at] = { name, role: name, item: 0 };
+  const next = formatGridSlots(slots, unplaced, ctx.cols);
+  ctx.tag.body = next;
+  ctx.tag.source = `<p:${next}>`;
+  invalidateCircuitRegions(doc);
+  return true;
+}
+
+/** Renames a grid pin, rewrites `<p:>` addressed in row order, and updates data-block references. */
+export function renameGridPin(doc: OutlineFoldDoc, owner: string, oldName: string, rawNewName: string): boolean {
+  const newName = rawNewName.trim();
+  if (!PIN_NAME.test(newName) || oldName === newName) return false;
+  const ctx = findGridOwner(doc, owner);
+  if (!ctx) return false;
+  const { slots, unplaced } = gridSlotState(ctx.tag.body, ctx.cols, ctx.rows);
+  if (slots.some((p) => p?.name === newName) || unplaced.some((p) => p.name === newName)) return false;
+  let found = false;
+  for (let i = 0; i < slots.length; i++) {
+    const p = slots[i];
+    if (p?.name === oldName) {
+      slots[i] = { ...p, name: newName, role: p.role === oldName ? newName : p.role };
+      found = true;
+    }
+  }
+  for (let i = 0; i < unplaced.length; i++) {
+    const p = unplaced[i]!;
+    if (p.name === oldName) {
+      unplaced[i] = { ...p, name: newName, role: p.role === oldName ? newName : p.role };
+      found = true;
+    }
+  }
+  if (!found) return false;
+  const next = formatGridSlots(slots, unplaced, ctx.cols);
+  ctx.tag.body = next;
+  ctx.tag.source = `<p:${next}>`;
+  retargetPinAnchor(doc, pinAnchor(owner, oldName), pinAnchor(owner, newName));
+  invalidateCircuitRegions(doc);
+  return true;
+}
+
+/** Moves a grid pin to another slot (swapping if occupied) and rewrites `<p:>` addressed in row order. */
+export function moveGridPin(doc: OutlineFoldDoc, owner: string, pinName: string, targetCell: string): boolean {
+  const ctx = findGridOwner(doc, owner);
+  if (!ctx) return false;
+  const to = cellIndex(targetCell, ctx.cols, ctx.rows);
+  if (to < 0) return false;
+  const { slots, unplaced } = gridSlotState(ctx.tag.body, ctx.cols, ctx.rows);
+  const from = slots.findIndex((p) => p?.name === pinName);
+  if (from < 0 || from === to) return false;
+  const moving = slots[from]!;
+  slots[from] = slots[to] ?? null;
+  slots[to] = moving;
+  const next = formatGridSlots(slots, unplaced, ctx.cols);
+  ctx.tag.body = next;
+  ctx.tag.source = `<p:${next}>`;
+  invalidateCircuitRegions(doc);
+  return true;
+}
+
+/** Clears a grid pin from its slot, rewrites `<p:>` addressed in row order, and removes its data-block references. */
+export function clearGridPin(doc: OutlineFoldDoc, owner: string, pinName: string): boolean {
+  const ctx = findGridOwner(doc, owner);
+  if (!ctx) return false;
+  const { slots, unplaced } = gridSlotState(ctx.tag.body, ctx.cols, ctx.rows);
+  let found = false;
+  for (let i = 0; i < slots.length; i++) {
+    if (slots[i]?.name === pinName) {
+      slots[i] = null;
+      found = true;
+    }
+  }
+  const keptUnplaced = unplaced.filter((p) => {
+    if (p.name === pinName) { found = true; return false; }
+    return true;
+  });
+  if (!found) return false;
+  const next = formatGridSlots(slots, keptUnplaced, ctx.cols);
+  ctx.tag.body = next;
+  ctx.tag.source = `<p:${next}>`;
+  removePinAnchor(doc, pinAnchor(owner, pinName));
+  invalidateCircuitRegions(doc);
+  return true;
 }
 
 /**
@@ -666,8 +854,16 @@ export function pinBoxSvg(box: PinBoxLayout, x: number, y: number, opts: { owner
       parts.push(`<rect class="map-pin-through" x="${cx - 2}" y="${cy - 2}" width="${cellW + 4}" height="${PIN_CELL_H + 4}" rx="3" ry="3"/>`);
     }
   }
-  for (const b of box.blanks) {
-    parts.push(`<rect class="map-pin-blank" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="2" ry="2"/>`);
+  if (box.mode === 'grid' && box.emptySlots) {
+    for (const s of box.emptySlots) {
+      const cls = s.blank ? 'map-pin-blank' : 'map-pin-slot';
+      const ownerAttr = opts.owner ? ` data-pin-owner="${escXml(opts.owner)}"` : '';
+      parts.push(`<rect class="${cls}"${ownerAttr} data-pin-slot="${s.cell}" x="${s.x}" y="${s.y}" width="${s.w}" height="${s.h}" rx="2" ry="2"><title>${s.cell}</title></rect>`);
+    }
+  } else {
+    for (const b of box.blanks) {
+      parts.push(`<rect class="map-pin-blank" x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="2" ry="2"/>`);
+    }
   }
   for (const p of box.pins) {
     const anchor = opts.owner ? pinAnchor(opts.owner, p.name) : '';

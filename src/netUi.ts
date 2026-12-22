@@ -1,5 +1,15 @@
 import type { OutlineFoldDoc } from './types.js';
-import { nodePinout, pinAnchors } from './pinout.js';
+import {
+  addGridPin,
+  clearGridPin,
+  gridPinTagBody,
+  isValidPinName,
+  moveGridPin,
+  nodePinout,
+  pinAnchors,
+  renameGridPin,
+  setGridPinTagBody,
+} from './pinout.js';
 import { sliceCircuitRegions } from './circuitRegion.js';
 import { readDataFields } from './dataBlock.js';
 import { readBuses, throughPinAnchors, wireStroke } from './pinWires.js';
@@ -28,6 +38,7 @@ export interface NetUiHost {
   onChange?: () => void;
   paint: () => void;
   pushUndo: (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => void;
+  pushPinUndo?: (rec: { owner: string; beforeBody: string; afterBody: string; beforeTrailer: OutlineFoldDoc['trailer']; afterTrailer: OutlineFoldDoc['trailer'] }) => void;
   undo: () => boolean;
   /** Wires-bar Edit data. The host focuses the data pill and reveals `net.<name>`. */
   editData?: (name: string) => void;
@@ -43,6 +54,7 @@ export interface NetUi {
   /** Re-applies selection styling and refreshes open panels after a paint. */
   afterPaint(): void;
   restore(trailer: OutlineFoldDoc['trailer']): void;
+  restorePin(owner: string, body: string, trailer: OutlineFoldDoc['trailer']): void;
   select(net: string | null, how?: { pan?: boolean }): void;
   /** Right-click menu for one pin: wire, outlet, through-hole, bus, colour name. */
   openPin(anchor: string, clientX: number, clientY: number): void;
@@ -51,6 +63,8 @@ export interface NetUi {
    * wire is selected. A following click of the same press is ignored.
    */
   pressPin(anchor: string, seat?: string | null): void;
+  /** Tap on an empty dashed grid slot to name a pin there or complete a move. */
+  pressSlot(owner: string, cell: string, clientX: number, clientY: number): void;
   hasCircuit(): boolean;
   wiresVisible(): boolean;
   setWiresVisible(on: boolean): void;
@@ -72,6 +86,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   let selected: string | null = null;
   let deleted: { name: string; timer: number } | null = null;
   let pick: { net: string | null; start: string; pins: string[]; seats: Record<string, PinSeat>; colour: string; bus: boolean } | null = null;
+  let slotMove: { owner: string; pin: string; fromCell: string } | null = null;
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text?: string) => {
     const e = document.createElement(tag);
@@ -201,6 +216,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
   host.append(pinPop);
   let menuPin: string | null = null;
   let popAnchor: string | null = null;
+  let popSlot: { owner: string; cell: string } | null = null;
 
   const panel = el('div', 'of-wires-panel');
   panel.hidden = true;
@@ -224,6 +240,32 @@ export function attachNetUi(h: NetUiHost): NetUi {
     h.onChange?.();
     h.paint();
     return true;
+  }
+
+  function commitPin(owner: string, edit: (doc: OutlineFoldDoc) => boolean): boolean {
+    if (readOnlyHere()) return false;
+    const doc = h.getDoc();
+    const beforeBody = gridPinTagBody(doc, owner);
+    if (beforeBody === null) return false;
+    const beforeTrailer = cloneTrailer(doc.trailer);
+    if (!edit(doc)) return false;
+    const afterBody = gridPinTagBody(doc, owner) ?? beforeBody;
+    const afterTrailer = cloneTrailer(doc.trailer);
+    if (h.pushPinUndo) h.pushPinUndo({ owner, beforeBody, afterBody, beforeTrailer, afterTrailer });
+    else h.pushUndo(beforeTrailer, afterTrailer);
+    h.setDoc(doc);
+    h.onChange?.();
+    h.paint();
+    return true;
+  }
+
+  function ownerPinNames(owner: string): Set<string> {
+    const names = new Set<string>();
+    for (const [a, target] of anchors()) {
+      if (target.owner.writtenId === owner) names.add(target.pin);
+      else if (a.startsWith(`${owner}.`)) names.add(a.slice(owner.length + 1));
+    }
+    return names;
   }
 
   function netOfPin(anchor: string): string | null {
@@ -297,6 +339,15 @@ export function attachNetUi(h: NetUiHost): NetUi {
       for (const p of svg.querySelectorAll<SVGGElement>('.map-pin')) {
         p.classList.toggle('is-net-selected', listsPin(pick.pins, p.getAttribute('data-pin-anchor') ?? ''));
       }
+    }
+    for (const s of svg.querySelectorAll<SVGElement>('[data-pin-slot][data-pin-owner]')) {
+      s.classList.toggle('is-move-target', !!slotMove && s.getAttribute('data-pin-owner') === slotMove.owner);
+    }
+    for (const p of svg.querySelectorAll<SVGGElement>('.map-pin[data-pin-cell]')) {
+      const sameOwner = !!slotMove && p.getAttribute('data-pin-owner') === slotMove.owner;
+      const isSource = sameOwner && p.getAttribute('data-pin') === slotMove!.pin;
+      p.classList.toggle('is-move-target', sameOwner && !isSource);
+      p.classList.toggle('is-move-source', isSource);
     }
   }
 
@@ -424,8 +475,29 @@ export function attachNetUi(h: NetUiHost): NetUi {
   }
 
   function renderBanner(): void {
-    banner.hidden = !pick;
-    if (pick) bannerText.textContent = `Picking · ${pick.pins.length}`;
+    banner.hidden = !pick && !slotMove;
+    const moving = !!slotMove;
+    for (const b of seatChoices) b.hidden = moving;
+    done.hidden = moving;
+    if (slotMove) bannerText.textContent = `Move ${slotMove.pin} (${slotMove.fromCell})`;
+    else if (pick) bannerText.textContent = `Picking · ${pick.pins.length}`;
+  }
+
+  function endSlotMove(): void {
+    if (!slotMove) return;
+    slotMove = null;
+    renderBanner();
+    styleSelection();
+  }
+
+  function finishSlotMove(owner: string, targetCell: string): boolean {
+    if (!slotMove || slotMove.owner !== owner) return false;
+    const { pin, fromCell } = slotMove;
+    slotMove = null;
+    renderBanner();
+    if (targetCell !== fromCell) commitPin(owner, (doc) => moveGridPin(doc, owner, pin, targetCell));
+    else styleSelection();
+    return true;
   }
 
   function startPick(net: string | null, first: string | null, bus = false, seat?: PinSeat): void {
@@ -660,7 +732,22 @@ export function attachNetUi(h: NetUiHost): NetUi {
   });
 
   done.addEventListener('click', () => endPick(true));
-  cancel.addEventListener('click', () => endPick(false));
+  cancel.addEventListener('click', () => {
+    if (slotMove) endSlotMove();
+    else endPick(false);
+  });
+  host.ownerDocument.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (slotMove) {
+      e.preventDefault();
+      endSlotMove();
+    } else if (!pinPop.hidden) {
+      e.preventDefault();
+      pinPop.hidden = true;
+      popAnchor = null;
+      popSlot = null;
+    }
+  });
   newWire.addEventListener('click', () => {
     const p = menuPin;
     pinMenu.hidden = true;
@@ -727,6 +814,8 @@ export function attachNetUi(h: NetUiHost): NetUi {
 
   let pinPressedAt = 0;
   let pinPressedAnchor = '';
+  let slotPressedAt = 0;
+  let slotPressedKey = '';
 
   function openSeatPop(anchor: string): void {
     const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
@@ -790,7 +879,13 @@ export function attachNetUi(h: NetUiHost): NetUi {
     pinPressedAt = performance.now();
     pinPressedAnchor = anchor;
     const node = host.querySelector<SVGGElement>(`.map-pin[data-pin-anchor="${CSS.escape(anchor)}"]`);
-    if (node?.getAttribute('data-pin-cell')) {
+    const cell = node?.getAttribute('data-pin-cell') ?? '';
+    const owner = node?.getAttribute('data-pin-owner') ?? '';
+    if (slotMove) {
+      if (cell && owner) finishSlotMove(owner, cell);
+      return;
+    }
+    if (cell) {
       // While picking, the bar's ^ − v is the landing. The band under the
       // pointer is only a few pixels, so a tap must not decide the seat.
       const chosen = pick ? pickSeat : seat;
@@ -842,7 +937,38 @@ export function attachNetUi(h: NetUiHost): NetUi {
       if (t && !t.closest('.of-net-colour-btn, .of-net-swatches')) closeColour();
       if (!t || t.closest('.of-net-bar, .of-net-pick, .of-wires-panel, .of-pin-menu')) return;
       const pin = t.closest<SVGGElement>('.map-pin[data-pin-anchor]');
+      const slot = t.closest<SVGElement>('[data-pin-slot][data-pin-owner]');
       const wire = t.closest<SVGElement>('.map-pin-wire-hit');
+      if (slot) {
+        const slotOwner = slot.getAttribute('data-pin-owner')!;
+        const slotCell = slot.getAttribute('data-pin-slot')!;
+        const key = `${slotOwner}.${slotCell}`;
+        if (key === slotPressedKey && performance.now() - slotPressedAt < 500) {
+          slotPressedAt = 0;
+          slotPressedKey = '';
+          e.preventDefault();
+          e.stopPropagation();
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        openSlotPop(slotOwner, slotCell, e.clientX, e.clientY);
+        return;
+      }
+      if (slotMove) {
+        if (pin) {
+          const cell = pin.getAttribute('data-pin-cell') ?? '';
+          const owner = pin.getAttribute('data-pin-owner') ?? '';
+          if (cell && owner) {
+            e.preventDefault();
+            e.stopPropagation();
+            finishSlotMove(owner, cell);
+            return;
+          }
+        }
+        endSlotMove();
+        return;
+      }
       // A finger press already handled this pin on pointerup. The click that
       // follows must not run it again. A click on a different pin still counts.
       const pressed = pin?.getAttribute('data-pin-anchor') ?? '';
@@ -885,7 +1011,10 @@ export function attachNetUi(h: NetUiHost): NetUi {
           land(anchor, seat);
           return;
         }
-        if (pin.getAttribute('data-pin-cell')) return;
+        if (pin.getAttribute('data-pin-cell')) {
+          openPin(anchor, e.clientX, e.clientY);
+          return;
+        }
         pressPin(anchor);
         return;
       }
@@ -894,6 +1023,7 @@ export function attachNetUi(h: NetUiHost): NetUi {
         pinMenu.hidden = true;
         pinPop.hidden = true;
         popAnchor = null;
+        popSlot = null;
       }
     },
     true,
@@ -933,8 +1063,77 @@ export function attachNetUi(h: NetUiHost): NetUi {
     return b;
   }
 
+  function openSlotPop(owner: string, cell: string, clientX: number, clientY: number): void {
+    if (readOnlyHere() || pick) return;
+    if (slotMove) {
+      finishSlotMove(owner, cell);
+      return;
+    }
+    pinMenu.hidden = true;
+    popAnchor = null;
+    popSlot = { owner, cell };
+    popAt = { x: clientX, y: clientY };
+    pinPop.replaceChildren();
+    pinPop.hidden = false;
+    placePop();
+    pinPop.append(el('div', 'of-pin-pop-title', cell));
+    const row = el('div', 'of-pin-pop-row');
+    const input = el('input', 'of-pin-slot-input');
+    input.type = 'text';
+    input.placeholder = 'Pin name';
+    input.setAttribute('aria-label', 'Pin name');
+    input.spellcheck = false;
+    const existing = ownerPinNames(owner);
+    const isOk = () => {
+      const v = input.value.trim();
+      return isValidPinName(v) && !existing.has(v);
+    };
+    const submit = () => {
+      if (!isOk()) {
+        input.setAttribute('aria-invalid', 'true');
+        return;
+      }
+      const val = input.value.trim();
+      popSlot = null;
+      pinPop.hidden = true;
+      commitPin(owner, (doc) => addGridPin(doc, owner, cell, val));
+    };
+    const addBtn = popButton('Add', false, submit);
+    addBtn.disabled = true;
+    const cancelBtn = popButton('Cancel', false, () => {
+      popSlot = null;
+      pinPop.hidden = true;
+    });
+    input.addEventListener('input', () => {
+      const ok = isOk();
+      addBtn.disabled = !ok;
+      input.setAttribute('aria-invalid', input.value.trim() && !ok ? 'true' : 'false');
+    });
+    input.addEventListener('keydown', (e) => {
+      e.stopPropagation();
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        popSlot = null;
+        pinPop.hidden = true;
+      }
+    });
+    row.append(input, addBtn, cancelBtn);
+    pinPop.append(row);
+    input.focus();
+  }
+
+  function pressSlot(owner: string, cell: string, clientX: number, clientY: number): void {
+    slotPressedAt = performance.now();
+    slotPressedKey = `${owner}.${cell}`;
+    openSlotPop(owner, cell, clientX, clientY);
+  }
+
   function fillPinPop(anchor: string): void {
     popAnchor = anchor;
+    popSlot = null;
     pinPop.replaceChildren();
     pinPop.hidden = false;
     placePop();
@@ -986,6 +1185,76 @@ export function attachNetUi(h: NetUiHost): NetUi {
         hole.append(b);
       }
       pinPop.append(hole);
+
+      const slotRow = el('div', 'of-pin-pop-row');
+      slotRow.append(el('span', '', `Slot ${cell}`));
+      const renameBtn = popButton('Rename', false, () => {
+        slotRow.replaceChildren();
+        const input = el('input', 'of-pin-slot-input');
+        input.type = 'text';
+        input.value = name;
+        input.setAttribute('aria-label', 'Pin name');
+        input.spellcheck = false;
+        const existing = ownerPinNames(owner);
+        const isOk = () => {
+          const v = input.value.trim();
+          return isValidPinName(v) && (v === name || !existing.has(v));
+        };
+        const submit = () => {
+          const v = input.value.trim();
+          if (!isOk()) {
+            input.setAttribute('aria-invalid', 'true');
+            return;
+          }
+          if (v === name) {
+            fillPinPop(anchor);
+            return;
+          }
+          popAnchor = `${owner}.${v}`;
+          commitPin(owner, (doc) => renameGridPin(doc, owner, name, v));
+        };
+        const saveBtn = popButton('Save', false, submit);
+        const cancelBtn = popButton('Cancel', false, () => fillPinPop(anchor));
+        input.addEventListener('input', () => {
+          const ok = isOk();
+          saveBtn.disabled = !ok;
+          input.setAttribute('aria-invalid', !ok ? 'true' : 'false');
+        });
+        input.addEventListener('keydown', (e) => {
+          e.stopPropagation();
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submit();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            fillPinPop(anchor);
+          }
+        });
+        slotRow.append(input, saveBtn, cancelBtn);
+        input.focus();
+        input.select();
+      });
+      renameBtn.disabled = ro;
+      const moveBtn = popButton('Move', false, () => {
+        pinPop.hidden = true;
+        popAnchor = null;
+        popSlot = null;
+        slotMove = { owner, pin: name, fromCell: cell };
+        bar.hidden = true;
+        pinMenu.hidden = true;
+        renderBanner();
+        styleSelection();
+      });
+      moveBtn.disabled = ro;
+      const clearBtn = popButton('Clear', false, () => {
+        pinPop.hidden = true;
+        popAnchor = null;
+        popSlot = null;
+        commitPin(owner, (doc) => clearGridPin(doc, owner, name));
+      });
+      clearBtn.disabled = ro;
+      slotRow.append(renameBtn, moveBtn, clearBtn);
+      pinPop.append(slotRow);
     }
     const own = (fields.get(anchor)?.label ?? fields.get(anchor.replace(/_+$/, ''))?.label ?? '').trim().toLowerCase();
     const shown = own === 'color' ? 'colour' : own;
@@ -1056,9 +1325,18 @@ export function attachNetUi(h: NetUiHost): NetUi {
       h.onChange?.();
       h.paint();
     },
+    restorePin(owner, body, trailer) {
+      const doc = h.getDoc();
+      setGridPinTagBody(doc, owner, body);
+      doc.trailer = cloneTrailer(trailer);
+      h.setDoc(doc);
+      h.onChange?.();
+      h.paint();
+    },
     select,
     openPin,
     pressPin,
+    pressSlot,
     hasCircuit,
     wiresVisible,
     setWiresVisible(on: boolean) {

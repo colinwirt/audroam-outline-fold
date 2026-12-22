@@ -5167,10 +5167,15 @@ export function createMapView(
   };
   type StyleStepRec = { key: string; before: StyleSnap; after: StyleSnap };
   type DataStepRec = { before: OutlineFoldDoc['trailer']; after: OutlineFoldDoc['trailer'] };
-  type MapEditRec = { type: 'width'; rec: WidthStepRec } | { type: 'style'; rec: StyleStepRec } | { type: 'data'; rec: DataStepRec };
+  type PinStepRec = { owner: string; beforeBody: string; afterBody: string; beforeTrailer: OutlineFoldDoc['trailer']; afterTrailer: OutlineFoldDoc['trailer'] };
+  type MapEditRec = { type: 'width'; rec: WidthStepRec } | { type: 'style'; rec: StyleStepRec } | { type: 'data'; rec: DataStepRec } | { type: 'pin'; rec: PinStepRec };
   let netUi: NetUi | null = null;
   const pushDataStep = (before: OutlineFoldDoc['trailer'], after: OutlineFoldDoc['trailer']) => {
     editUndoStack.push({ type: 'data', rec: { before, after } });
+    editRedoStack.length = 0;
+  };
+  const pushPinStep = (rec: PinStepRec) => {
+    editUndoStack.push({ type: 'pin', rec });
     editRedoStack.length = 0;
   };
   const editUndoStack: MapEditRec[] = [];
@@ -5549,6 +5554,7 @@ export function createMapView(
     if (!edit) return false;
     if (edit.type === 'width') runWidthUndo(edit.rec);
     else if (edit.type === 'data') netUi?.restore(edit.rec.before);
+    else if (edit.type === 'pin') netUi?.restorePin(edit.rec.owner, edit.rec.beforeBody, edit.rec.beforeTrailer);
     else runStyleUndo(edit.rec);
     editRedoStack.push(edit);
     return true;
@@ -5559,6 +5565,7 @@ export function createMapView(
     if (!edit) return false;
     if (edit.type === 'width') runWidthRedo(edit.rec);
     else if (edit.type === 'data') netUi?.restore(edit.rec.after);
+    else if (edit.type === 'pin') netUi?.restorePin(edit.rec.owner, edit.rec.afterBody, edit.rec.afterTrailer);
     else runStyleRedo(edit.rec);
     editUndoStack.push(edit);
     return true;
@@ -7643,6 +7650,7 @@ export function createMapView(
           if (owner) setFocusId(vkey(owner));
         },
         pushUndo: pushDataStep,
+        pushPinUndo: pushPinStep,
         undo: undoMapEdit,
         editData: opts.onEditData,
         onWiresVisibilityChange: (visible) => {
@@ -9033,7 +9041,7 @@ export function createMapView(
           cx: e.clientX,
           cy: e.clientY,
           type,
-          onPin: !!target?.closest?.('.map-pin[data-pin-anchor]'),
+          onPin: !!target?.closest?.('.map-pin[data-pin-anchor], [data-pin-slot][data-pin-owner]'),
         };
         gestureCam = { x: cam.x, y: cam.y, k: cam.k };
         gestureUserCam = userCamGesture;
@@ -9044,7 +9052,7 @@ export function createMapView(
       const control = (target as Element | null)?.closest?.(
         '.map-fold-hit, .map-fold-indicator, .map-task-hit, .map-task-glyph, .map-body-more-hit, .map-thread-hit, .map-note-link-hit, .map-jump-hit, .map-link-hit, .map-width-hit',
       );
-      const onPin = !!target?.closest?.('.map-pin[data-pin-anchor]');
+      const onPin = !!target?.closest?.('.map-pin[data-pin-anchor], [data-pin-slot][data-pin-owner]');
       const selectId =
         click.onLift && nodeEl && !control && !onPin ? nodeEl.getAttribute('data-sid') || '' : '';
       const hit =
@@ -9393,9 +9401,13 @@ export function createMapView(
             }
           }
           const pinAnchor = (e.target as Element | null)?.closest?.('.map-pin[data-pin-anchor]')?.getAttribute('data-pin-anchor') || '';
+          const slotEl = (e.target as Element | null)?.closest?.('[data-pin-slot][data-pin-owner]');
           const liftClick = primaryClick({ pointerType: had.type, button: 0, coarse: window.matchMedia?.('(pointer: coarse)')?.matches ?? false });
           if (pinAnchor && pressDown?.onPin && panIsClick(moved) && liftClick.onLift) {
             netUi?.pressPin(pinAnchor, (e.target as Element | null)?.closest?.('[data-pin-seat]')?.getAttribute('data-pin-seat'));
+            swallow = armSwallow(now, e.clientX, e.clientY);
+          } else if (slotEl && pressDown?.onPin && panIsClick(moved) && liftClick.onLift) {
+            netUi?.pressSlot(slotEl.getAttribute('data-pin-owner')!, slotEl.getAttribute('data-pin-slot')!, e.clientX, e.clientY);
             swallow = armSwallow(now, e.clientX, e.clientY);
           } else if (
             had.selectId &&

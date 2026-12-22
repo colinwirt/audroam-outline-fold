@@ -24,10 +24,15 @@ export type { TagDiagnostic, TagPlugin, TagRegistry } from './tagPlugins.js';
 export { defaultTagRegistry } from './defaultTags.js';
 export { readDataFields, type DataFields } from './dataBlock.js';
 export {
+  addGridPin,
   addressPinoutLine,
   cellAddress,
+  clearGridPin,
   columnLetters,
+  gridPinTagBody,
+  isValidPinName,
   layoutPinBox,
+  moveGridPin,
   nodePinBox,
   nodePinout,
   parseCellAddress,
@@ -39,10 +44,12 @@ export {
   pinBoxSvg,
   pinoutDiagnostics,
   pinoutPlugin,
+  renameGridPin,
+  setGridPinTagBody,
 } from './pinout.js';
 export { pinWarningsFor, pinWireDiagnostics, pinWires, readBuses, type BypassSide, type PinBus, type PinWire } from './pinWires.js';
 export { indexCircuitRegions, regionWarningsFor, sliceCircuitRegions, type CircuitBoardModel, type CircuitRegionIndex, type CircuitRegionModel } from './circuitRegion.js';
-export type { GridCell, PinBoxLayout, PinBoxOptions, PinEdge, PinoutModel, PinSide, PinSpec, PinTarget, PlacedPin } from './pinout.js';
+export type { GridCell, GridSlot, PinBoxLayout, PinBoxOptions, PinEdge, PinoutModel, PinSide, PinSpec, PinTarget, PlacedPin } from './pinout.js';
 export { serialize, portableCopy, cleanCopy } from './serialize.js';
 export { toggleFold, isCollapsed, setExpandLevel, type ExpandLevel, type SetExpandLevelOptions } from './fold.js';
 export { toHtml } from './toHtml.js';
